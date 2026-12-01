@@ -88,6 +88,7 @@ Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na
 ```bash
 python -m eval.screen_accuracy        # ekran: točnost na svim snimanjima iz data/calibration/
 python -m eval.point_accuracy         # točka: promašaj u pikselima, i između snimanja
+python -m eval.window_accuracy        # prozori: koliko često fokus ode u pravi prozor, po rasporedu
 ```
 
 **Provjere:**

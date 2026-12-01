@@ -39,9 +39,12 @@ def focus_target(screens: list[Screen], windows: list[Window], screen_index: int
 
 
 def gaze_pixel(screen: Screen, x: float, y: float) -> tuple[float, float]:
-    """Global logical pixel of a point given as 0..1 within the screen."""
+    """Global logical pixel of a point given as 0..1 within the screen.
+
+    1.0 is the far edge, which belongs to the screen: it maps to its last pixel,
+    not to the first pixel past it (gaze.main clips looks beyond the edge to 1.0)."""
     r = screen.rect
-    return r.x + x * r.w, r.y + y * r.h
+    return min(r.x + x * r.w, r.x + r.w - 1), min(r.y + y * r.h, r.y + r.h - 1)
 
 
 def topmost_at(windows: list[Window], px: float, py: float) -> Window | None:

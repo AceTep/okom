@@ -44,13 +44,14 @@ model:
   kind: threshold     # threshold (one threshold on one head angle) | logreg
   threshold_feature: auto  # threshold only: pitch (screens above each other) | yaw (side by side)
                            # | auto (decided from the screen layout in the recording)
-  feature_set: head   # logreg only: head | eyes | head+eyes | head+eyes+posture
+  feature_set: head   # logreg only: head | eyes | head+eyes | head+eyes+posture | head+eyes+lids
   softness_deg: 2.0   # threshold only: confidence = sigmoid(distance from threshold / softness)
   unsure_below: 0.55  # send screen = null when the confidence is lower
 
 point:
   enabled: true           # estimate where on the screen the user looks; off = x, y at the centre
-  feature_set: head+eyes  # head | eyes | head+eyes | head+eyes+posture (one ridge per screen)
+  feature_set: head+eyes+lids  # head | eyes | head+eyes | head+eyes+posture | head+eyes+lids
+                               # (one ridge per screen; lids: see docs/dnevnik.md)
   ridge_alpha: 1.0        # regularisation; larger = smoother but pulled towards the centre
 
 monitor:                  # gaze.monitor, the gaze dot

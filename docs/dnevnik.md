@@ -688,3 +688,37 @@ Dakle slaba ocjena nije bila (samo) zbog svjetla: model je gledao krivu os.
 - Mapiranje na stvarnom popisu prozora s KDE-a, bez mijenjanja fokusa: sredina monitora daje Firefox, sredina laptopa VS Code, a donji panel ništa.
 - S kamerom tek treba isprobati.
 - 174 testa prolaze.
+
+### Točnost po rasporedu prozora (`eval.window_accuracy`)
+
+**Povod (Mateo):** prebacivanje po prozorima radi solidno, ali lošije kad su prozori jedan ispod drugog (pola ekrana + dvije četvrtine).
+
+**Alat:** `python -m eval.window_accuracy` pušta snimanja kalibracije kroz pravi način rada po prozorima: točka iz modela `gaze.main` (leave-one-point-out), pa `app.mapping.window_under_gaze`, pa dwell iz `app/config.yaml`. Svaki ekran se dijeli na isti raspored. Za svaku točku kalibracije (0,6 s gledanja) bilježi se je li fokus otišao u pravi prozor, u krivi, ili ga nije bilo. Točke bliže granici od najveće mrtve zone (150 px) izostavljene su u svim retcima, pa retci uspoređuju iste točke. Ekran se uzima kao poznat.
+
+**Pronađena greška:** pogled skroz do desnog ili donjeg ruba model ograniči na točno 1,0. `gaze_pixel` je to pretvarao u piksel tik izvan ekrana, gdje nema prozora. Zbog toga je 6–9 % slika bilo "ničije". Sad 1,0 znači zadnji piksel ekrana. S tim popravkom raspored jedan pokraj drugog skočio je s 91 % na 97 % točno.
+
+**Kapci za okomiti smjer:** kad se gleda dolje, kapci se spuštaju. Blendshapeovi treptaja ispod praga treptaja (`blink_right`, `blink_left`) zato nose informaciju o okomitom smjeru, koju šarenica u web kameri slabo hvata. Novi skup značajki `head+eyes+lids` postao je zadani za točku. Provjereno i između snimanja, zbog lekcije s položajem glave:
+
+| Značajke točke | Unutar snimanja | Između snimanja | Jedan ispod drugog: krivo | Četvrtine: krivo |
+| --- | --- | --- | --- | --- |
+| glava + oči | 201 px | 405 px | 4 % | 3 % |
+| **glava + oči + kapci** | **195 px** | **392 px** | **0 %** | **0 %** |
+
+**Rezultat** (8 snimanja, mrtva zona 100 px, dwell 0,4 s, po točki kalibracije):
+
+| Raspored na svakom ekranu | Svježa kalibracija: točno / krivo / bez odluke | Stara kalibracija (drugo snimanje): točno / krivo / bez odluke |
+| --- | --- | --- |
+| 2 jedan pokraj drugog | 96 / 0 / 4 % | 85 / 10 / 5 % |
+| 2 jedan ispod drugog | 92 / 0 / 8 % | 76 / 9 / 15 % |
+| 3 stupca | 92 / 1 / 7 % | 71 / 14 / 15 % |
+| pola + 2 jedan ispod drugog | 93 / 0 / 7 % | 75 / 13 / 12 % |
+| 4 četvrtine | 87 / 0 / 13 % | 65 / 15 / 20 % |
+
+**Zaključci**
+- Sa svježom kalibracijom krivi fokus je gotovo nula. Okomiti rasporedi češće ne odluče (8–13 %), ali ne griješe.
+- **Najveći uzrok krivog fokusa je stara kalibracija** (9–15 % krivo), a ne model. Između dana se mijenja kako se sjedi, pa točka dobije stalni pomak. Brza rekalibracija u 5 točaka iz plana mogla bi ispraviti upravo taj pomak, pa je ona sljedeći najvažniji korak.
+- Mrtva zona od 100 px je dobar kompromis: s 0 px ima do 7 % krivih slika, a sa 150 px raste broj neodlučenih.
+- Ograničenje: mreža 5×3 ima samo tri reda (8 %, 50 %, 92 % visine), pa za rasporede jedan ispod drugog ostaju samo gornji i donji red. Teški slučaj, gledanje blizu granice, slabo je zastupljen. Mreža 5×5 dala bi i više točaka za učenje okomitog smjera i pošteniju provjeru.
+- Unutar jednog prozora (split view u Konsoli, VS Codeu) sustav vidi samo jedan prozor, pa OKOM dijelove ne razlikuje. Zapisano za kasnije.
+
+177 testova prolazi.

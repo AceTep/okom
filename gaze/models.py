@@ -25,12 +25,16 @@ HEAD = ("pitch", "yaw", "roll")
 EYES = ("iris_h_right", "iris_v_right", "iris_h_left", "iris_v_left")
 # Where the head is, not where it points: depends on how the user sits.
 POSTURE = ("head_x", "head_y", "head_z", "eye_distance_px")
+# How far the eyelids are closed (blink blendshapes below the blink threshold):
+# they drop when looking down, which helps the vertical part of the gaze point.
+LIDS = ("blink_right", "blink_left")
 
 FEATURE_SETS: dict[str, tuple[str, ...]] = {
     "head": HEAD,
     "eyes": EYES,
     "head+eyes": HEAD + EYES,
     "head+eyes+posture": HEAD + EYES + POSTURE,
+    "head+eyes+lids": HEAD + EYES + LIDS,
 }
 
 
@@ -102,6 +106,7 @@ class Dataset:
     group: np.ndarray  # (N,) one id per (recording, screen, point): the unit held out
     row: np.ndarray  # (N,) row of the point within its screen, 0 = top
     target: np.ndarray  # (N, 2) the point's x, y within its screen, 0..1
+    t: np.ndarray  # (N,) capture time, for replaying samples in order
     names: tuple[str, ...]
     skipped_no_face: int
     skipped_blink: int
@@ -111,7 +116,7 @@ def build_dataset(
     recordings: Sequence[Recording], names: Sequence[str], blink_threshold: float
 ) -> Dataset:
     cols = [FEATURE_NAMES.index(n) for n in names]
-    xs, screens, groups, rows, targets = [], [], [], [], []
+    xs, screens, groups, rows, targets, times = [], [], [], [], [], []
     no_face = blink = 0
     for r_i, rec in enumerate(recordings):
         y_rounded = np.round(rec.y.astype(np.float64), 4)
@@ -128,12 +133,14 @@ def build_dataset(
             groups.append(r_i * 10_000 + int(rec.screen[i]) * 100 + int(rec.point[i]))
             rows.append(int(row_of_sample[i]))
             targets.append((float(rec.x[i]), float(rec.y[i])))
+            times.append(float(rec.t[i]))
     return Dataset(
         x=np.array(xs).reshape(-1, len(cols)),
         screen=np.array(screens),
         group=np.array(groups),
         row=np.array(rows),
         target=np.array(targets, dtype=np.float64).reshape(-1, 2),
+        t=np.array(times, dtype=np.float64),
         names=tuple(names),
         skipped_no_face=no_face,
         skipped_blink=blink,

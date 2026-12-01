@@ -129,3 +129,9 @@ def test_window_mode_loop_focuses_the_window_looked_at() -> None:
     with pytest.raises(KeyboardInterrupt):
         run_window_mode(backend, Script(messages), None, decider, cfg)
     assert backend.focused == ["right", "small"]
+
+
+def test_far_edge_of_the_screen_still_has_a_window() -> None:
+    # gaze.main clips a look past the edge to exactly 1.0
+    assert window_under_gaze(SCREENS, WINDOWS, 0, 1.0, 0.5, DEAD).id == "right"
+    assert window_under_gaze(SCREENS, WINDOWS, 1, 0.2, 1.0, DEAD).id == "big"
