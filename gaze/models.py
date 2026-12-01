@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -101,6 +101,7 @@ class Dataset:
     screen: np.ndarray  # (N,) label
     group: np.ndarray  # (N,) one id per (recording, screen, point): the unit held out
     row: np.ndarray  # (N,) row of the point within its screen, 0 = top
+    target: np.ndarray  # (N, 2) the point's x, y within its screen, 0..1
     names: tuple[str, ...]
     skipped_no_face: int
     skipped_blink: int
@@ -110,7 +111,7 @@ def build_dataset(
     recordings: Sequence[Recording], names: Sequence[str], blink_threshold: float
 ) -> Dataset:
     cols = [FEATURE_NAMES.index(n) for n in names]
-    xs, screens, groups, rows = [], [], [], []
+    xs, screens, groups, rows, targets = [], [], [], [], []
     no_face = blink = 0
     for r_i, rec in enumerate(recordings):
         y_rounded = np.round(rec.y.astype(np.float64), 4)
@@ -126,11 +127,13 @@ def build_dataset(
             screens.append(int(rec.screen[i]))
             groups.append(r_i * 10_000 + int(rec.screen[i]) * 100 + int(rec.point[i]))
             rows.append(int(row_of_sample[i]))
+            targets.append((float(rec.x[i]), float(rec.y[i])))
     return Dataset(
         x=np.array(xs).reshape(-1, len(cols)),
         screen=np.array(screens),
         group=np.array(groups),
         row=np.array(rows),
+        target=np.array(targets, dtype=np.float64).reshape(-1, 2),
         names=tuple(names),
         skipped_no_face=no_face,
         skipped_blink=blink,
@@ -291,3 +294,68 @@ def assess(
         f"to the camera. Follow the dot on each screen and calibrate again{hint}"
     )
     return Quality("weak", accuracy, label, message, no_face)
+
+
+# ---- gaze point within a screen --------------------------------------------
+# One linear model per screen maps head angles and iris positions to (x, y) in
+# 0..1. Measured on the calibrations (see docs/dnevnik.md): a plain ridge on
+# head+eyes is the most even across recordings; polynomial terms did not help.
+
+MIN_POINTS_FOR_POINT_MODEL = 3
+
+
+def make_point_ridge(alpha: float = 1.0):
+    return make_pipeline(StandardScaler(), Ridge(alpha=alpha))
+
+
+def point_leave_one_point_out(data: Dataset, factory: Callable[[], object]) -> np.ndarray:
+    """(N, 2) point for every sample from its screen's model that never saw that sample's point."""
+    pred = np.full_like(data.target, np.nan)
+    for s in np.unique(data.screen):
+        on = data.screen == s
+        groups = np.unique(data.group[on])
+        if len(groups) < MIN_POINTS_FOR_POINT_MODEL:
+            raise ValueError(f"screen {s} has a face on only {len(groups)} point(s)")
+        for g in groups:
+            test = data.group == g
+            model = factory().fit(data.x[on & ~test], data.target[on & ~test])
+            pred[test] = model.predict(data.x[test])
+    return pred
+
+
+def point_error_px(pred: np.ndarray, target: np.ndarray, size_px: np.ndarray) -> np.ndarray:
+    """Distance in pixels between predicted and true points; size_px is (N, 2) screen w, h."""
+    return np.hypot(*((pred - target) * size_px).T)
+
+
+class PointPredictor:
+    """Where on its screen the user looks, for one Features vector at a time."""
+
+    def __init__(self, names: tuple[str, ...], models: dict[int, object]) -> None:
+        self.names = names
+        self.models = models
+        self._cols = [FEATURE_NAMES.index(n) for n in names]
+
+    def predict(self, vector: np.ndarray, screen: int) -> tuple[float, float]:
+        """(x, y) within the screen, 0..1; the centre for a screen without a model."""
+        model = self.models.get(screen)
+        if model is None:
+            return 0.5, 0.5
+        x = np.asarray(vector, dtype=np.float64)[self._cols].reshape(1, -1)
+        px, py = np.clip(model.predict(x)[0], 0.0, 1.0)
+        return float(px), float(py)
+
+
+def train_point_predictor(
+    recording: Recording, feature_set: str, blink_threshold: float, alpha: float
+) -> PointPredictor:
+    if feature_set not in FEATURE_SETS:
+        raise ValueError(f"unknown feature set {feature_set!r}, choose from {list(FEATURE_SETS)}")
+    names = FEATURE_SETS[feature_set]
+    data = build_dataset([recording], names, blink_threshold)
+    models = {}
+    for s in np.unique(data.screen):
+        on = data.screen == s
+        if len(np.unique(data.group[on])) >= MIN_POINTS_FOR_POINT_MODEL:
+            models[int(s)] = make_point_ridge(alpha).fit(data.x[on], data.target[on])
+    return PointPredictor(names, models)

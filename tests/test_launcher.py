@@ -108,3 +108,12 @@ def test_only_unusable(tmp_path) -> None:
     )
     assert chosen_calibration("dim", tmp_path) is None
     assert any_calibration("dim", tmp_path) and not any_calibration("other", tmp_path)
+
+
+def test_gaze_dot_command_only_when_asked() -> None:
+    from okom.commands import OPTIONAL
+
+    assert [c.label for c in start_commands(Path("/d/x"), share_camera=False)] == ["app", "gaze"]
+    with_dot = start_commands(Path("/d/x"), share_camera=True, gaze_dot=True)
+    assert [c.label for c in with_dot] == ["app", "gaze", OPTIONAL]
+    assert with_dot[2].args == ["-m", "gaze.monitor"]  # never through pw-v4l2: no camera

@@ -30,7 +30,8 @@ Dok gaze engine nije gotov, `app/mock_gaze.py` šalje iste poruke, a pogled glum
 | Kalibracija, model za ekran, mjerenje točnosti | gotovo (99,8 % po slici, i s naočalama). Dva ekrana jedan iznad drugog ili jedan pokraj drugog; tri i više ekrana nije isprobano |
 | Prebacivanje ekrana pogledom, kamera → aplikacija (`gaze/main.py`) | gotovo |
 | Launcher (`python -m okom`): kalibracija, start/stop, traka sustava | gotovo |
-| Prebacivanje po prozorima (točka pogleda) | nije počelo |
+| Točka pogleda unutar ekrana + točka na ekranu (`gaze.monitor`) | gotovo; promašaj oko 200 px unutar snimanja, oko 430 px između snimanja |
+| Prebacivanje po prozorima (prozor ispod točke) | nije počelo |
 | Prebacivanje fokusa na X11 (dwm i drugi EWMH upravitelji prozora) | gotovo, isprobano na dwm-u |
 | Windows, Hyprland, Sway, GNOME | nije počelo |
 
@@ -57,7 +58,7 @@ Okruženje mora biti aktivno (`source .venv/bin/activate`) u svakom terminalu.
 python -m okom
 ```
 
-Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Start / Stop** i **Hide to tray**. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
+Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Start / Stop** i **Hide to tray**. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
 
 **Prebacivanje ekrana pogledom iz terminala**: prvo jednom kalibracija, zatim dva terminala:
 
@@ -80,10 +81,13 @@ python -m app.mock_gaze   # lažni pogled
 
 Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na gornji prozor na tom ekranu.
 
+**Točka pogleda** (dok `gaze.main` radi): `python -m gaze.monitor` crta točku preko ekrana. Klikovi i tipkanje prolaze kroz nju, a ne uzima fokus. S `--csv` sprema i sve poruke u `data/gaze/`.
+
 **Točnost:**
 
 ```bash
-python -m eval.screen_accuracy        # točnost na svim snimanjima iz data/calibration/
+python -m eval.screen_accuracy        # ekran: točnost na svim snimanjima iz data/calibration/
+python -m eval.point_accuracy         # točka: promašaj u pikselima, i između snimanja
 ```
 
 **Provjere:**
@@ -101,7 +105,7 @@ ruff check . && ruff format .        # lint i format
 ## Postavke
 
 - `app/config.yaml`: dwell, pauza, prag pouzdanosti, port, isticanje fokusiranog prozora, parametri lažnog pogleda.
-- `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, mreža i trajanje točaka, model, zaglađivanje.
+- `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, mreža i trajanje točaka, model za ekran, model za točku, zaglađivanje.
 
 Nepoznat ili nedostajući ključ u konfiguraciji je greška, pa se tipfeler odmah vidi.
 

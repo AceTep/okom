@@ -37,7 +37,8 @@ calibration:
 
 udp:
   host: 127.0.0.1
-  port: 5555
+  port: 5555          # app/ listens here
+  monitor_port: 5556  # gaze.monitor (the gaze dot) gets a copy of every message; harmless unused
 
 model:
   kind: threshold     # threshold (one threshold on one head angle) | logreg
@@ -46,6 +47,11 @@ model:
   feature_set: head   # logreg only: head | eyes | head+eyes | head+eyes+posture
   softness_deg: 2.0   # threshold only: confidence = sigmoid(distance from threshold / softness)
   unsure_below: 0.55  # send screen = null when the confidence is lower
+
+point:
+  enabled: true           # estimate where on the screen the user looks; off = x, y at the centre
+  feature_set: head+eyes  # head | eyes | head+eyes | head+eyes+posture (one ridge per screen)
+  ridge_alpha: 1.0        # regularisation; larger = smoother but pulled towards the centre
 
 smoothing:
   enabled: true       # One Euro filter on the features before the model

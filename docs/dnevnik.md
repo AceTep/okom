@@ -617,3 +617,43 @@ Dakle slaba ocjena nije bila (samo) zbog svjetla: model je gledao krivu os.
 **Popravak:** `kill_later()` u `okom/launcher.py` pamti procese koje Stop gasi i ubija samo njih. Ubijanje se sad zapisuje i u log datoteku, a ne samo u prozor launchera.
 
 **Provjereno:** test `tests/test_launcher_stop.py` sa stvarnim procesima: proces pokrenut nakon Stopa preživi timer, a onaj koji se nije ugasio bude ubijen. 153 testa prolaze.
+
+### Točka pogleda unutar ekrana i točka na ekranu
+
+**Cilj:** osim ekrana procijeniti i **gdje na ekranu** korisnik gleda, te to prikazati točkom preko ekrana. Prof je na pregledu predložio prikaz onoga što sustav vidi. Točka je ujedno prvi korak prema prebacivanju po prozorima.
+
+**Podaci:** nova kalibracija nije potrebna. Svako snimanje već ima 15 točaka po ekranu s poznatim položajem (`x`, `y`), pa se model uči iz postojećih snimanja. Protokol se ne mijenja, jer `x` i `y` već postoje (dosad su uvijek bili 0,5).
+
+**Mjerenje** (`python -m eval.point_accuracy`, 7 snimanja, ekrani 1920×1080, promašaj u pikselima po slici, prije zaglađivanja u `app/`):
+
+| Model [značajke] | Unutar snimanja (leave-one-point-out) | Između snimanja (uči na jednom, testiraj na drugom, 30 parova) |
+| --- | --- | --- |
+| uvijek sredina (donja granica) | 650 px | 608 px |
+| ridge [glava] | 227 px | 440 px |
+| **ridge [glava + oči]** | **207 px** | **428 px** |
+| ridge s kvadratnim članovima [glava + oči] | 190 px | 432 px |
+| ridge [glava + oči + položaj glave] | 147 px | **1055 px** (najgori par 4275 px) |
+| MLP [glava + oči] | 321 px | – |
+| ridge [samo oči] | 414 px | 563 px |
+
+**Odluka:** zadani model je **ridge na glavi i očima, jedan po ekranu** (`point` u `gaze/config.yaml`).
+- Značajke položaja glave (`head_x/y/z`, razmak očiju) najbolje su unutar jednog snimanja, ali između snimanja su daleko najgore. Svaki put sjediš malo drugačije, a model to pogrešno uči kao smjer pogleda. Bez testa između snimanja odabrali bismo krivi model.
+- Kvadratni članovi i MLP nisu bolji od običnog ridgea, a imaju samo 14 točaka za učenje po ekranu.
+- Samo oči su loše: šarenica je za web kameru premala i šumna.
+
+**Što to znači:** unutar iste sesije točka promaši oko 200 px (oko 11 % širine ekrana), a sa starom kalibracijom oko 430 px (oko 22 %). To je dovoljno za "lijeva ili desna polovica ekrana" i velike prozore, ali ne za sitne gumbe. Prije prebacivanja po prozorima vrijedi kalibrirati u istoj sesiji. Brza rekalibracija u 5 točaka iz plana ovime dobiva jasan razlog.
+
+**Izvedba**
+- `gaze/models.py`: `PointPredictor`, `train_point_predictor`, `point_leave_one_point_out`. `x` i `y` šalju se samo kad je ekran siguran, inače ostaju 0,5. Rezultat je ograničen na 0–1.
+- `gaze/main.py`: šalje svaku poruku i na `udp.monitor_port` (5556). Slanje na port na kojem nitko ne sluša ništa ne kvari (test).
+- `gaze/monitor.py` (`python -m gaze.monitor`, u launcheru kvačica **Show gaze dot**) je poseban proces koji samo sluša, pa njegov pad ne dira engine ni `app/`. Ima jedan proziran prozor po ekranu. Narančasta točka znači siguran ekran, a siva kružnica nesiguran (na zadnjem sigurnom mjestu). Bez lica ili bez poruka točke nema. S `--csv` sprema poruke u `data/gaze/` za kasnija mjerenja.
+- Na Linuxu prozor ide preko X11 (XWayland), kao override-redirect. Upravitelj prozora ga ne vodi, pa je uvijek na vrhu, ne prima klikove ni fokus, KWin ga ne zatamnjuje i `app/` ga ne vidi kao prozor za fokus. Na Waylandu Qt to ne može.
+- Launcher: ako se ugasi samo točka, aplikacija i engine rade dalje.
+
+**Provjereno**
+- Točka se crta na točnom mjestu: lažne poruke za `x = 0,25`, `y = 0,5` na gornjem monitoru, provjereno snimkom ekrana.
+- KDE backend ne vidi prozor točke (`python -m app.backends.kde_wayland`).
+- `gaze.monitor` se uredno gasi na SIGTERM (5 od 5).
+- `gaze.main` s modelom točke i dalje radi na 29,9 FPS. Kamera se nakon gašenja vraća u početno stanje.
+- Točka uživo s licem tek treba isprobati.
+- 162 testa prolaze.

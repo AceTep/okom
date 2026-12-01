@@ -73,3 +73,57 @@ def test_logreg_predictor(tmp_path) -> None:
     assert pred.predict(vector_with_pitch(-22.0))[0] == 0
     with pytest.raises(ValueError, match="feature set"):
         train_predictor(rec, "logreg", "nope", 0.5, 2.0)
+
+
+class FixedPoint:
+    """Stands in for PointPredictor: a fixed answer, and remembers the screen asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[int] = []
+
+    def predict(self, vector, screen: int) -> tuple[float, float]:
+        self.asked.append(screen)
+        return 0.2, 0.9
+
+
+def test_message_carries_point_only_when_screen_is_sure(predictor) -> None:
+    point = FixedPoint()
+    sure = build_message(1.0, 1, vector_with_pitch(-22.0), False, predictor, 0.55, point)
+    assert (sure.screen, sure.x, sure.y) == (0, 0.2, 0.9) and point.asked == [0]
+    edge = vector_with_pitch(predictor.model.threshold_)
+    unsure = build_message(1.0, 1, edge, False, predictor, 0.55, point)
+    assert unsure.screen is None and (unsure.x, unsure.y) == (0.5, 0.5)
+    off = build_message(1.0, 1, vector_with_pitch(-22.0), False, predictor, 0.55, None)
+    assert (off.x, off.y) == (0.5, 0.5)  # point.enabled: false
+
+
+def test_sender_copies_every_message_to_each_port() -> None:
+    import socket
+
+    from gaze.sender import GazeSender
+    from shared.protocol import GazeMessage
+
+    listeners = []
+    for _ in range(2):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", 0))
+        s.settimeout(2.0)
+        listeners.append(s)
+    unused = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    unused.bind(("127.0.0.1", 0))
+    free_port = unused.getsockname()[1]
+    unused.close()  # nobody listens there: must not break the others
+    ports = [free_port] + [s.getsockname()[1] for s in listeners]
+    sender = GazeSender("127.0.0.1", ports)
+    msg = GazeMessage(t=1.0, face=True, users=1, screen=0, x=0.3, y=0.4, conf=0.9, blink=False)
+    try:
+        for _ in range(2):
+            sender.send(msg)
+        for s in listeners:
+            assert GazeMessage.from_json(s.recv(1024)) == msg
+            assert GazeMessage.from_json(s.recv(1024)) == msg
+        assert sender.sent == 2
+    finally:
+        sender.close()
+        for s in listeners:
+            s.close()
