@@ -164,6 +164,11 @@ class Launcher(QWidget):
 
         self.calibrate_btn = QPushButton("Calibrate")
         self.calibrate_btn.clicked.connect(self.calibrate)
+        self.quick_btn = QPushButton("Quick calibrate")
+        self.quick_btn.setToolTip(
+            "5 points per screen (~16 s): corrects the current calibration for how you sit today"
+        )
+        self.quick_btn.clicked.connect(lambda: self.calibrate(quick=True))
         self.start_btn = QPushButton("Start")
         self.start_btn.clicked.connect(self.start_or_stop)
         self.hide_btn = QPushButton("Hide to tray")
@@ -174,6 +179,7 @@ class Launcher(QWidget):
         controls.addWidget(self.condition, 0, 1)
         controls.addWidget(self.share_camera, 0, 2)
         controls.addWidget(self.calibrate_btn, 1, 0)
+        controls.addWidget(self.quick_btn, 2, 0)
         controls.addWidget(self.start_btn, 1, 1)
         controls.addWidget(self.hide_btn, 1, 2)
         controls.addWidget(self.window_mode, 2, 1)
@@ -294,6 +300,8 @@ class Launcher(QWidget):
                 note += "<br>only weak calibrations for this condition"
             for started, verdict in c.skipped:
                 note += f"<br>newer one from {describe_age(started)} is {verdict}, not used"
+            if c.quick_started is not None:
+                note += f"<br>corrected by a quick calibration {describe_age(c.quick_started)}"
             quality, color = describe_quality(c.quality)
             if color:
                 quality = f"<span style='color:{color}'>{quality}</span>"
@@ -307,6 +315,8 @@ class Launcher(QWidget):
         self.gaze_dot.setEnabled(not busy)
         self.window_mode.setEnabled(not busy)
         self.calibrate_btn.setEnabled(not busy and self.model_ok and bool(condition))
+        correctable = self.calibration is not None and self.calibration.usable
+        self.quick_btn.setEnabled(not busy and self.model_ok and correctable)
         can_start = self.model_ok and self.calibration is not None and self.calibration.usable
         self.start_btn.setEnabled(self._mode == "running" or (not busy and can_start))
         self.start_btn.setText("Stop" if self._mode == "running" else "Start")
@@ -325,10 +335,11 @@ class Launcher(QWidget):
 
     # ---- processes --------------------------------------------------------
 
-    def calibrate(self) -> None:
+    def calibrate(self, quick: bool = False) -> None:
         self._calibration_before = self._newest_recording()
         self._mode = "calibrating"
-        self._run(calibrate_command(self.condition.currentText(), self.share_camera.isChecked()))
+        condition, share = self.condition.currentText(), self.share_camera.isChecked()
+        self._run(calibrate_command(condition, share, quick))
         self.refresh()
 
     def start_or_stop(self) -> None:
@@ -442,6 +453,12 @@ class Launcher(QWidget):
             return
         verdict = quality.get("verdict")
         color = QUALITY_COLOR.get(verdict, "")
+        if new.quick:
+            text = "Quick calibration " + ("saved" if verdict == "good" else "not usable")
+            self.status.setText(f"<span style='color:{color}'>{text}: {quality['message']}</span>")
+            if verdict != "good":
+                self.show_window()
+            return
         text = {
             "good": "Calibration saved and good",
             "weak": "Calibration saved but weak",

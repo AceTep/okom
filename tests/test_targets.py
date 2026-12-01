@@ -122,3 +122,25 @@ def test_paused_for() -> None:
     assert c.paused_for(5.0) == 0.0
     c.pause(5.0)
     assert c.paused_for(8.0) == 3.0
+
+
+def test_quick_points_are_corners_and_centre() -> None:
+    from gaze.targets import grid_points, quick_numbers
+
+    assert quick_numbers(5, 3) == [1, 5, 8, 11, 15]
+    assert quick_numbers(5, 5) == [1, 5, 13, 21, 25]
+    pts = grid_points(5, 3, 0.08)
+    xy = {tuple(round(v, 2) for v in pts[n - 1]) for n in quick_numbers(5, 3)}
+    assert xy == {(0.08, 0.08), (0.92, 0.08), (0.5, 0.5), (0.08, 0.92), (0.92, 0.92)}
+
+
+def test_quick_timeline_keeps_grid_numbers() -> None:
+    from gaze.targets import Target, build_timeline
+
+    tl = build_timeline([0, 1], CFG, start=0.0, only=[1, 5, 8, 11, 15])
+    targets = [s for s in tl if isinstance(s, Target)]
+    assert len(targets) == 10
+    assert [t.number for t in targets[:5]] == [1, 5, 8, 11, 15]  # same point as in a full grid
+    assert [t.shown for t in targets[:5]] == [1, 2, 3, 4, 5] and targets[0].total == 5
+    full = [s for s in build_timeline([0], CFG, start=0.0) if isinstance(s, Target)]
+    assert (full[7].x, full[7].y) == (targets[2].x, targets[2].y)  # point 8 is point 8

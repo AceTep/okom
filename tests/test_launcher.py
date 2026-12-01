@@ -122,3 +122,8 @@ def test_gaze_dot_command_only_when_asked() -> None:
 def test_mode_is_passed_to_the_app() -> None:
     app, _ = start_commands(Path("/d/x"), share_camera=False, mode="window")
     assert app.args == ["-m", "app.main", "--mode", "window"]
+
+
+def test_quick_calibrate_command() -> None:
+    cmd = calibrate_command("normal", share_camera=False, quick=True)
+    assert cmd.args == ["-m", "gaze.calibration", "--condition", "normal", "--quick"]

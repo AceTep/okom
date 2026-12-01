@@ -33,10 +33,10 @@ def python_module(label: str, module: str, *args: str, share_camera: bool = Fals
     return Command(label, base[0], base[1:])
 
 
-def calibrate_command(condition: str, share_camera: bool) -> Command:
-    return python_module(
-        "calibration", "gaze.calibration", "--condition", condition, share_camera=share_camera
-    )
+def calibrate_command(condition: str, share_camera: bool, quick: bool = False) -> Command:
+    """Full calibration, or with quick=True five points per screen to correct the current one."""
+    args = ["--condition", condition, *(["--quick"] if quick else [])]
+    return python_module("calibration", "gaze.calibration", *args, share_camera=share_camera)
 
 
 OPTIONAL = "monitor"  # the gaze dot: may stop without stopping the others
@@ -74,6 +74,7 @@ class CalibrationInfo:
     quality: dict | None  # gaze.models.Quality.as_dict(), None for old recordings
     only_weak: bool = False  # chosen although weak: nothing better for this condition
     skipped: tuple[tuple[float, str], ...] = ()  # newer recordings not used: (started, verdict)
+    quick_started: float | None = None  # Unix time of the quick recalibration used with it
 
     @property
     def usable(self) -> bool:
@@ -100,6 +101,7 @@ def chosen_calibration(condition: str, data_dir: Path = CALIBRATION_DIR) -> Cali
             quality=r.meta.get("quality"),
             only_weak=choice.weak,
             skipped=tuple((_unix(x.started), x.verdict or "?") for x in choice.skipped),
+            quick_started=_unix(choice.quick.started) if choice.quick else None,
         )
     except (KeyError, ValueError):
         return None

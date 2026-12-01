@@ -6,7 +6,7 @@ import logging
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 from gaze.camera import Camera
@@ -97,12 +97,16 @@ class _Recorder(threading.Thread):
 
 
 def run_session(
-    cfg: GazeConfig, screens: list[int] | None = None, predict: Callable | None = None
+    cfg: GazeConfig,
+    screens: list[int] | None = None,
+    predict: Callable | None = None,
+    only: Collection[int] | None = None,
 ) -> SessionResult:
     """Guide the user over the given screens (default: all) and record features.
 
     With `predict` (a model from an earlier calibration) the guide notices when
-    the user looks at the wrong screen and waits for them.
+    the user looks at the wrong screen and waits for them. `only`: show just
+    these grid points (quick recalibration).
     """
     from PySide6.QtWidgets import QApplication
 
@@ -129,7 +133,7 @@ def run_session(
         recorder.stop()
         raise RuntimeError(f"camera did not start: {recorder.failed or 'timeout'}")
 
-    timeline = build_timeline(order, cfg.calibration, start=time.time() + 0.5)
+    timeline = build_timeline(order, cfg.calibration, start=time.time() + 0.5, only=only)
     try:
         c = cfg.calibration
         overlay = run_overlay(

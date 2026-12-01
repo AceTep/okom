@@ -11,6 +11,11 @@ That is enough to recompute any feature later without recording again, and a
 face image cannot be rebuilt from it.
 
     python -m gaze.calibration --condition normal
+    python -m gaze.calibration --condition normal --quick   # 5 points per screen, ~16 s
+
+A quick recording (meta "quick": true) corrects the current full calibration
+of its condition (meta "base") for how the user sits today; gaze.main trains
+on both together (gaze/selection.py).
 """
 
 from __future__ import annotations
@@ -28,8 +33,9 @@ import numpy as np
 
 from gaze.config import GazeConfig
 from gaze.features import Face, Features, extract
-from gaze.selection import CALIBRATION_DIR, pick_prior, read_recordings
+from gaze.selection import CALIBRATION_DIR, choose, pick_prior, read_recordings
 from gaze.session import SessionResult
+from gaze.targets import quick_numbers
 from shared.logs import setup_logging
 from shared.signals import sigterm_as_keyboard_interrupt
 
@@ -74,7 +80,13 @@ class Recording:
         return [None if f is None else extract(f) for f in map(self.face, range(len(self.t)))]
 
 
-def save(result: SessionResult, cfg: GazeConfig, condition: str, out_dir: Path = DATA_DIR) -> Path:
+def save(
+    result: SessionResult,
+    cfg: GazeConfig,
+    condition: str,
+    out_dir: Path = DATA_DIR,
+    extra_meta: dict | None = None,
+) -> Path:
     labelled = result.labelled()
     if not labelled:
         raise ValueError("no labelled samples to save")
@@ -123,6 +135,7 @@ def save(result: SessionResult, cfg: GazeConfig, condition: str, out_dir: Path =
             "landmarks": dataclasses.asdict(cfg.landmarks),
             "calibration": dataclasses.asdict(cfg.calibration),
         },
+        **(extra_meta or {}),
     }
     (path / "meta.json").write_text(json.dumps(meta, indent=2))
     log.info("saved %d samples (%d with a face) to %s", n, meta["samples_with_face"], path)
@@ -139,10 +152,14 @@ def load(path: Path | str) -> Recording:
     return Recording(path=path, meta=meta, **arrays)
 
 
-def list_recordings(data_dir: Path = DATA_DIR) -> list[Path]:
+def list_recordings(data_dir: Path = DATA_DIR, quick: bool = False) -> list[Path]:
+    """Full calibration recordings (with quick=True also the quick ones), oldest first."""
     if not data_dir.exists():
         return []
-    return sorted(p for p in data_dir.iterdir() if (p / "meta.json").exists())
+    paths = sorted(p for p in data_dir.iterdir() if (p / "meta.json").exists())
+    if quick:
+        return paths
+    return [p for p in paths if not json.loads((p / "meta.json").read_text()).get("quick")]
 
 
 def main() -> None:
@@ -158,24 +175,59 @@ def main() -> None:
         required=True,
         help="short label for the recording conditions, e.g. normal, glasses, dim",
     )
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="five points per screen to correct the current calibration of this condition",
+    )
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", args.condition):
         parser.error("condition: lowercase letters, digits, '_' or '-', at most 32 characters")
 
     sigterm_as_keyboard_interrupt()  # Stop in the launcher must restore the camera too
     cfg = load_config()
+    base = quick_base(cfg, args.condition) if args.quick else None
+    c = cfg.calibration
+    only = quick_numbers(c.grid_cols, c.grid_rows) if args.quick else None
     try:
-        result = run_session(cfg, predict=prior_model(cfg, args.condition))
+        result = run_session(cfg, predict=prior_model(cfg, args.condition), only=only)
     except KeyboardInterrupt:
         log.error("aborted, nothing saved")
         return
     if not result.completed:
         log.error("aborted, nothing saved")
         return
-    path = save(result, cfg, args.condition)
-    quality = record_quality(path, cfg)
+    if base is None:
+        path = save(result, cfg, args.condition)
+        quality = record_quality(path, cfg)
+    else:
+        extra = {"quick": True, "base": base.name}
+        path = save(result, cfg, args.condition, extra_meta=extra)
+        quality = record_quick_quality(path, base, cfg)
     level = {"good": logging.INFO, "weak": logging.WARNING}.get(quality.verdict, logging.ERROR)
     log.log(level, "calibration quality: %s, %s", quality.verdict.upper(), quality.message)
+
+
+def quick_base(cfg: GazeConfig, condition: str, data_dir: Path = DATA_DIR) -> Path:
+    """The full calibration a quick recalibration will correct; exits with advice if none."""
+    from PySide6.QtWidgets import QApplication
+
+    from gaze.overlay import ordered_qt_screens
+
+    choice = choose(read_recordings(data_dir), condition)
+    if choice is None:
+        raise SystemExit(
+            f"no calibration with condition {condition!r} to correct: do a full calibration first"
+        )
+    QApplication.instance() or QApplication(sys.argv)
+    screens = [s.name() for s in ordered_qt_screens()]
+    if screens != choice.recording.screens:
+        raise SystemExit(
+            f"the screens changed since {choice.recording.path.name} "
+            f"({choice.recording.screens} -> {screens}): do a full calibration"
+        )
+    log.info("quick recalibration for %s", choice.recording.path.name)
+    return choice.recording.path
 
 
 def prior_model(cfg: GazeConfig, condition: str, data_dir: Path = DATA_DIR):
@@ -226,6 +278,49 @@ def record_quality(path: Path, cfg: GazeConfig):
         cfg.calibration.good_accuracy,
         cfg.model.threshold_feature,
     )
+    rec.meta["quality"] = quality.as_dict()
+    (path / "meta.json").write_text(json.dumps(rec.meta, indent=2))
+    return quality
+
+
+def record_quick_quality(path: Path, base: Path, cfg: GazeConfig):
+    """How far off the base calibration was on the quick points; stored in meta.json.
+
+    Unusable when a screen has a face on fewer than MIN_POINTS_FOR_POINT_MODEL
+    points: then it could not say anything about that screen."""
+    from gaze.models import (
+        FEATURE_SETS,
+        MIN_POINTS_FOR_POINT_MODEL,
+        Quality,
+        build_dataset,
+        point_error_px,
+        train_point_predictor,
+    )
+
+    rec, old = load(path), load(base)
+    blink, p = cfg.features.blink_threshold, cfg.point
+    data = build_dataset([rec], FEATURE_SETS[p.feature_set], blink)
+    no_face = float(np.mean(~rec.has_face)) if len(rec.has_face) else 1.0
+    screens = rec.meta["screens"]
+    for s, screen in enumerate(screens):
+        seen = len(np.unique(data.group[data.screen == s]))
+        if seen < MIN_POINTS_FOR_POINT_MODEL:
+            message = (
+                f"face seen at only {seen} of the quick points on screen {s} ({screen['name']}): "
+                "look at each dot and make sure the camera sees your face"
+            )
+            quality = Quality("unusable", None, "quick", message, no_face)
+            break
+    else:
+        point = train_point_predictor(old, p.feature_set, blink, p.ridge_alpha)
+        pred = np.full_like(data.target, 0.5)
+        for s, model in point.models.items():  # same feature columns as `data`
+            on = data.screen == s
+            pred[on] = np.clip(model.predict(data.x[on]), 0.0, 1.0)
+        sizes = np.array([(sc["w"], sc["h"]) for sc in screens], dtype=np.float64)[data.screen]
+        off = float(np.median(point_error_px(pred, data.target, sizes)))
+        message = f"the calibration was off by about {off:.0f} px today; corrected"
+        quality = Quality("good", None, "quick", message, no_face)
     rec.meta["quality"] = quality.as_dict()
     (path / "meta.json").write_text(json.dumps(rec.meta, indent=2))
     return quality

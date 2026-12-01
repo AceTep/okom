@@ -147,6 +147,41 @@ def build_dataset(
     )
 
 
+def with_quick(base: Dataset, quick: Dataset) -> Dataset:
+    """base plus a quick recording's samples, repeated so both weigh the same in training.
+
+    The quick samples show how the user sits today, the base covers the whole
+    screen; measured on old/new recording pairs, this halved the share of
+    wrong windows of an old calibration (see docs/dnevnik.md)."""
+    if len(quick.screen) == 0:
+        return base
+    k = max(1, round(len(base.screen) / len(quick.screen)))
+
+    def stack(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return np.concatenate([a, *([b] * k)])
+
+    return Dataset(
+        x=stack(base.x, quick.x),
+        screen=stack(base.screen, quick.screen),
+        group=stack(base.group, quick.group + 1_000_000),  # never the same unit as a base point
+        row=stack(base.row, quick.row),
+        target=stack(base.target, quick.target),
+        t=stack(base.t, quick.t),
+        names=base.names,
+        skipped_no_face=base.skipped_no_face + quick.skipped_no_face,
+        skipped_blink=base.skipped_blink + quick.skipped_blink,
+    )
+
+
+def training_data(
+    recording: Recording, quick: Recording | None, names: Sequence[str], blink_threshold: float
+) -> Dataset:
+    data = build_dataset([recording], names, blink_threshold)
+    if quick is not None:
+        data = with_quick(data, build_dataset([quick], names, blink_threshold))
+    return data
+
+
 def coverage_problem(data: Dataset, min_points: int = 2) -> str | None:
     """Why the data cannot be evaluated, or None if it can."""
     screens = np.unique(data.screen)
@@ -218,6 +253,7 @@ def train_predictor(
     blink_threshold: float,
     softness: float,
     threshold_setting: str = "auto",
+    quick: Recording | None = None,
 ) -> tuple[ScreenPredictor, Dataset]:
     if kind == "threshold":
         names: tuple[str, ...] = (threshold_feature(threshold_setting, recording.meta["screens"]),)
@@ -231,7 +267,7 @@ def train_predictor(
         model = make_logreg()
     else:
         raise ValueError(f"unknown model kind {kind!r}, choose threshold or logreg")
-    data = build_dataset([recording], names, blink_threshold)
+    data = training_data(recording, quick, names, blink_threshold)
     problem = coverage_problem(data)
     if problem:
         raise ValueError(f"{recording.path.name}: {problem}")
@@ -354,12 +390,16 @@ class PointPredictor:
 
 
 def train_point_predictor(
-    recording: Recording, feature_set: str, blink_threshold: float, alpha: float
+    recording: Recording,
+    feature_set: str,
+    blink_threshold: float,
+    alpha: float,
+    quick: Recording | None = None,
 ) -> PointPredictor:
     if feature_set not in FEATURE_SETS:
         raise ValueError(f"unknown feature set {feature_set!r}, choose from {list(FEATURE_SETS)}")
     names = FEATURE_SETS[feature_set]
-    data = build_dataset([recording], names, blink_threshold)
+    data = training_data(recording, quick, names, blink_threshold)
     models = {}
     for s in np.unique(data.screen):
         on = data.screen == s

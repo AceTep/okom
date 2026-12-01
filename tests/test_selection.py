@@ -7,7 +7,7 @@ from gaze.selection import choose, pick_prior, read_recordings
 SCREENS = ["HDMI-A-1", "eDP-1"]
 
 
-def rec(root, name, condition, verdict, screens=SCREENS):
+def rec(root, name, condition, verdict, screens=SCREENS, base=None):
     d = root / name
     d.mkdir()
     meta = {
@@ -15,6 +15,8 @@ def rec(root, name, condition, verdict, screens=SCREENS):
         "started": f"2026-11-10T{name[:2]}:00:00",
         "screens": [{"name": s} for s in screens],
     }
+    if base is not None:
+        meta.update(quick=True, base=base)
     if verdict is not None:
         meta["quality"] = {"verdict": verdict}
     (d / "meta.json").write_text(json.dumps(meta))
@@ -74,3 +76,22 @@ def test_pick_prior_never_uses_weak_or_unrated(tmp_path) -> None:
     assert pick_prior(recs, SCREENS, "normal").path.name == "10_normal"
     assert pick_prior(recs, SCREENS, "dim").path.name == "11_glasses"
     assert pick_prior(recs, ["X"], "normal") is None
+
+
+def test_quick_recordings_are_never_a_calibration_of_their_own(tmp_path) -> None:
+    rec(tmp_path, "10_normal", "normal", "good")
+    rec(tmp_path, "11_normal", "normal", "good", base="10_normal")
+    rec(tmp_path, "12_normal", "normal", "unusable", base="10_normal")  # newest, but unusable
+    rec(tmp_path, "13_normal", "normal", "good", base="09_gone")  # made for another one
+    c = choose(read_recordings(tmp_path), "normal")
+    assert c.recording.path.name == "10_normal" and c.skipped == []
+    assert c.quick.path.name == "11_normal"  # newest usable quick one for this base
+    assert pick_prior(read_recordings(tmp_path), SCREENS, "normal").path.name == "10_normal"
+
+
+def test_new_full_calibration_drops_the_old_quick_one(tmp_path) -> None:
+    rec(tmp_path, "10_normal", "normal", "good")
+    rec(tmp_path, "11_normal", "normal", "good", base="10_normal")
+    rec(tmp_path, "12_normal", "normal", "good")
+    c = choose(read_recordings(tmp_path), "normal")
+    assert c.recording.path.name == "12_normal" and c.quick is None

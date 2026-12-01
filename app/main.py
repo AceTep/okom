@@ -26,6 +26,7 @@ log = logging.getLogger("app.main")
 
 _IDLE_TIMEOUT_S = 1.0  # no message for this long counts as "gaze stream stopped"
 _MAX_FOCUS_TRIES = 3  # windows tried on the target screen before giving up
+_SETTLE_S = 1.0  # after our own switch, wait this long for the window list to show it
 
 
 def switch_to(backend: FocusBackend, screen_index: int, msg: GazeMessage) -> bool:
@@ -131,6 +132,10 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
     lists = WindowList(backend, cfg.refresh_s)
     receiving = False
     by_id: dict[Hashable, Window] = {}
+    # (window, time) of our own last switch until the window list shows it as active:
+    # right after a switch the compositor may still report the old window, and
+    # believing that would make the decider switch to the same window again.
+    switched: tuple[Hashable, float] | None = None
     while True:
         if events is not None and events.poll() is not None:
             lists.invalidate()  # someone (maybe we) changed focus: re-read who is active
@@ -143,7 +148,10 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
         except Exception:
             log.exception("reading the window list failed")
             continue
-        if decider.set_current(lists.active_id()):  # also catches clicks without focus events
+        active = lists.active_id()
+        if switched is not None and (active == switched[0] or msg.t - switched[1] > _SETTLE_S):
+            switched = None
+        if switched is None and decider.set_current(active):  # also catches clicks
             log.debug("active window is now %s", decider.current)
         if target is not None:
             by_id[target.id] = target
@@ -151,7 +159,8 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
         if chosen is None:
             continue
         try:
-            switch_to_window(backend, by_id[chosen], msg)
+            if switch_to_window(backend, by_id[chosen], msg):
+                switched = (chosen, msg.t)
         except Exception:  # keep running if one backend call fails
             log.exception("focus switch to window %s failed", chosen)
         lists.invalidate()

@@ -135,3 +135,39 @@ def test_far_edge_of_the_screen_still_has_a_window() -> None:
     # gaze.main clips a look past the edge to exactly 1.0
     assert window_under_gaze(SCREENS, WINDOWS, 0, 1.0, 0.5, DEAD).id == "right"
     assert window_under_gaze(SCREENS, WINDOWS, 1, 0.2, 1.0, DEAD).id == "big"
+
+
+class LaggingBackend(FakeBackend):
+    """Like KWin: a focus change shows up in the window list only a few reads later."""
+
+    def __init__(self, windows: list[Window], lag_reads: int) -> None:
+        super().__init__(windows)
+        self.lag_reads = lag_reads
+        self._pending: tuple[str, int] | None = None
+
+    def list_windows(self) -> list[Window]:
+        if self._pending is not None:
+            wid, left = self._pending
+            if left == 0:
+                super().focus(wid)
+                self.focused.pop()  # applying it is not a new request
+                self._pending = None
+            else:
+                self._pending = (wid, left - 1)
+        return super().list_windows()
+
+    def focus(self, window_id: str) -> bool:
+        self.focused.append(window_id)
+        self._pending = (window_id, self.lag_reads)
+        return True
+
+
+def test_late_focus_report_does_not_cause_a_second_switch() -> None:
+    from app.main import run_window_mode
+
+    backend = LaggingBackend(WINDOWS, lag_reads=27)  # 0.9 s: longer than the cooldown
+    decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
+    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0)
+    with pytest.raises(KeyboardInterrupt):
+        run_window_mode(backend, Script(look(0.0, 3.0, 0, 1500, 500)), None, decider, cfg)
+    assert backend.focused == ["right"]  # once, although the list showed "left" for a while
