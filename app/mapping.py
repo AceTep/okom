@@ -36,3 +36,47 @@ def focus_target(screens: list[Screen], windows: list[Window], screen_index: int
     """Topmost window on the given screen, or None if nothing should change."""
     candidates = focus_candidates(screens, windows, screen_index)
     return candidates[0] if candidates else None
+
+
+def gaze_pixel(screen: Screen, x: float, y: float) -> tuple[float, float]:
+    """Global logical pixel of a point given as 0..1 within the screen."""
+    r = screen.rect
+    return r.x + x * r.w, r.y + y * r.h
+
+
+def topmost_at(windows: list[Window], px: float, py: float) -> Window | None:
+    """The window the user sees at this pixel: the highest one containing it."""
+    hits = [w for w in windows if w.rect.contains(px, py)]
+    return max(hits, key=lambda w: w.stack, default=None)
+
+
+def window_under_gaze(
+    screens: list[Screen],
+    windows: list[Window],
+    screen_index: int,
+    x: float,
+    y: float,
+    dead_zone_px: float,
+) -> Window | None:
+    """The window under the gaze point, or None when there is no clear answer.
+
+    None when no window is there (empty desktop) or when the point is within
+    dead_zone_px of a border between two things: the same point moved by
+    dead_zone_px in any direction would land somewhere else. Gaze is only
+    accurate to a few hundred pixels, so near a border the answer is a coin
+    toss; skipping it keeps focus from flickering between neighbours. Probes
+    that leave the screen are ignored: nothing there could be confused with it.
+    """
+    screen = next((s for s in screens if s.index == screen_index), None)
+    if screen is None:
+        return None
+    on_screen = [w for w in windows if w.screen == screen.name]
+    px, py = gaze_pixel(screen, x, y)
+    hit = topmost_at(on_screen, px, py)
+    if hit is None:
+        return None
+    d = dead_zone_px
+    for qx, qy in ((px - d, py), (px + d, py), (px, py - d), (px, py + d)):
+        if screen.rect.contains(qx, qy) and topmost_at(on_screen, qx, qy) != hit:
+            return None
+    return hit

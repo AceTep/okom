@@ -1,18 +1,22 @@
 """Application: receive gaze, decide, move keyboard focus.
 
-python -m app.main
+python -m app.main                  # mode from app/config.yaml (target.mode)
+python -m app.main --mode window    # focus the window under the gaze point
+python -m app.main --mode screen    # focus the topmost window of the screen looked at
 """
 
 from __future__ import annotations
 
+import argparse
 import logging
 import time
+from collections.abc import Hashable
 
-from app.backends.base import FocusBackend, FocusEvents
+from app.backends.base import FocusBackend, FocusEvents, Screen, Window
 from app.backends.detect import create_backend
-from app.config import load_config
-from app.decision import ScreenDecider
-from app.mapping import focus_candidates, screen_of_active
+from app.config import TARGET_MODES, TargetConfig, load_config
+from app.decision import DwellDecider
+from app.mapping import focus_candidates, screen_of_active, window_under_gaze
 from app.receiver import GazeReceiver
 from shared.logs import setup_logging
 from shared.protocol import GazeMessage
@@ -46,7 +50,7 @@ def switch_to(backend: FocusBackend, screen_index: int, msg: GazeMessage) -> boo
     return False
 
 
-def follow_focus(events: FocusEvents, screen_index: dict[str, int], decider: ScreenDecider) -> None:
+def follow_focus(events: FocusEvents, screen_index: dict[str, int], decider: DwellDecider) -> None:
     """Keep the decider in sync when focus moves by click, Alt+Tab or our own switch."""
     name = events.poll()
     if name is None:
@@ -59,9 +63,115 @@ def follow_focus(events: FocusEvents, screen_index: dict[str, int], decider: Scr
         log.info("focus moved to screen %d outside OKOM", screen)
 
 
+class WindowList:
+    """The backend's screens and windows, re-read every refresh_s or when told to.
+
+    Reading them costs a compositor round trip (a few ms on KDE), too much for
+    every gaze sample at 30 Hz, and windows rarely move faster than this.
+    """
+
+    def __init__(self, backend: FocusBackend, refresh_s: float) -> None:
+        self._backend = backend
+        self._refresh_s = refresh_s
+        self._read_at = float("-inf")
+        self.screens: list[Screen] = []
+        self.windows: list[Window] = []
+
+    def get(self, now: float) -> tuple[list[Screen], list[Window]]:
+        if now - self._read_at >= self._refresh_s:
+            self.screens, self.windows = self._backend.snapshot()
+            self._read_at = now
+        return self.screens, self.windows
+
+    def invalidate(self) -> None:
+        self._read_at = float("-inf")
+
+    def active_id(self) -> str | None:
+        return next((w.id for w in self.windows if w.active), None)
+
+
+def window_target(msg: GazeMessage, lists: WindowList, cfg: TargetConfig) -> Window | None:
+    """Window mode: the window the sample points at, None when unclear (see window_under_gaze)."""
+    screens, windows = lists.get(time.monotonic())
+    return window_under_gaze(screens, windows, msg.screen, msg.x, msg.y, cfg.dead_zone_px)
+
+
+def switch_to_window(backend: FocusBackend, window: Window, msg: GazeMessage) -> bool:
+    ok = backend.focus(window.id)
+    log.log(
+        logging.INFO if ok else logging.WARNING,
+        "window: focus %r [%s] -> %s (%.0f ms after the deciding sample)",
+        window.title,
+        window.screen,
+        "ok" if ok else "refused",
+        (time.time() - msg.t) * 1000,
+    )
+    return ok
+
+
+def run_screen_mode(backend, receiver, events, decider: DwellDecider, screen_index) -> None:
+    receiving = False
+    while True:
+        if events is not None:
+            follow_focus(events, screen_index, decider)
+        msg = receiver.recv(timeout=_IDLE_TIMEOUT_S)
+        receiving = _report_stream(msg, receiving)
+        if msg is None:
+            continue
+        screen = decider.update(msg)
+        if screen is None:
+            continue
+        try:
+            switch_to(backend, screen, msg)
+        except Exception:  # keep running if one backend call fails
+            log.exception("focus switch to screen %d failed", screen)
+
+
+def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: TargetConfig) -> None:
+    lists = WindowList(backend, cfg.refresh_s)
+    receiving = False
+    by_id: dict[Hashable, Window] = {}
+    while True:
+        if events is not None and events.poll() is not None:
+            lists.invalidate()  # someone (maybe we) changed focus: re-read who is active
+        msg = receiver.recv(timeout=_IDLE_TIMEOUT_S)
+        receiving = _report_stream(msg, receiving)
+        if msg is None or not decider.usable(msg):
+            continue
+        try:
+            target = window_target(msg, lists, cfg)
+        except Exception:
+            log.exception("reading the window list failed")
+            continue
+        if decider.set_current(lists.active_id()):  # also catches clicks without focus events
+            log.debug("active window is now %s", decider.current)
+        if target is not None:
+            by_id[target.id] = target
+        chosen = decider.feed(msg.t, target.id if target else None)
+        if chosen is None:
+            continue
+        try:
+            switch_to_window(backend, by_id[chosen], msg)
+        except Exception:  # keep running if one backend call fails
+            log.exception("focus switch to window %s failed", chosen)
+        lists.invalidate()
+
+
+def _report_stream(msg: GazeMessage | None, receiving: bool) -> bool:
+    if msg is None and receiving:
+        log.info("gaze stream stopped")
+    elif msg is not None and not receiving:
+        log.info("gaze stream started")
+    return msg is not None
+
+
 def main() -> None:
     setup_logging("app", "%(asctime)s %(levelname)s %(name)s: %(message)s")
+    parser = argparse.ArgumentParser(description="Move keyboard focus where the user looks.")
+    parser.add_argument("--mode", choices=TARGET_MODES, help="overrides target.mode")
+    args = parser.parse_args()
     config = load_config()
+    mode = args.mode or config.target.mode
     receiver = GazeReceiver(config.udp.host, config.udp.port)  # fails fast if the port is taken
     backend = create_backend()
     # A plain `kill` should also restore the desktop (e.g. turn the dimming off again).
@@ -71,32 +181,23 @@ def main() -> None:
         if config.highlight.dim_inactive and not backend.start_highlight():
             log.info("highlight is not available with the %s backend", backend.name)
         screens, windows = backend.snapshot()
-        screen_index = {s.name: s.index for s in screens}
-        decider = ScreenDecider(config.decision, current=screen_of_active(screens, windows))
-        log.info("focused screen at start: %s", decider.current)
         events = backend.open_focus_events()
         if events is None:
             log.info("%s backend cannot report focus changes made outside OKOM", backend.name)
-        receiving = False
-        while True:
-            if events is not None:
-                follow_focus(events, screen_index, decider)
-            msg = receiver.recv(timeout=_IDLE_TIMEOUT_S)
-            if msg is None:
-                if receiving:
-                    log.info("gaze stream stopped")
-                    receiving = False
-                continue
-            if not receiving:
-                log.info("gaze stream started")
-                receiving = True
-            screen = decider.update(msg)
-            if screen is None:
-                continue
-            try:
-                switch_to(backend, screen, msg)
-            except Exception:  # keep running if one backend call fails
-                log.exception("focus switch to screen %d failed", screen)
+        if mode == "window":
+            active = next((w for w in windows if w.active), None)
+            decider = DwellDecider(config.decision, current=active.id if active else None)
+            log.info(
+                "mode window (dead zone %.0f px), focused at start: %r",
+                config.target.dead_zone_px,
+                active.title if active else None,
+            )
+            run_window_mode(backend, receiver, events, decider, config.target)
+        else:
+            decider = DwellDecider(config.decision, current=screen_of_active(screens, windows))
+            log.info("mode screen, focused screen at start: %s", decider.current)
+            screen_index = {s.name: s.index for s in screens}
+            run_screen_mode(backend, receiver, events, decider, screen_index)
     except KeyboardInterrupt:
         pass
     finally:

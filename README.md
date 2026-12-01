@@ -31,7 +31,7 @@ Dok gaze engine nije gotov, `app/mock_gaze.py` šalje iste poruke, a pogled glum
 | Prebacivanje ekrana pogledom, kamera → aplikacija (`gaze/main.py`) | gotovo |
 | Launcher (`python -m okom`): kalibracija, start/stop, traka sustava | gotovo |
 | Točka pogleda unutar ekrana + točka na ekranu (`gaze.monitor`) | gotovo; promašaj oko 200 px unutar snimanja, oko 430 px između snimanja |
-| Prebacivanje po prozorima (prozor ispod točke) | nije počelo |
+| Prebacivanje po prozorima (prozor ispod točke, mrtva zona uz rubove) | gotovo, isprobano s testovima i na stvarnom popisu prozora; s kamerom tek treba |
 | Prebacivanje fokusa na X11 (dwm i drugi EWMH upravitelji prozora) | gotovo, isprobano na dwm-u |
 | Windows, Hyprland, Sway, GNOME | nije počelo |
 
@@ -58,7 +58,7 @@ Okruženje mora biti aktivno (`source .venv/bin/activate`) u svakom terminalu.
 python -m okom
 ```
 
-Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Start / Stop** i **Hide to tray**. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
+Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Start / Stop** i **Hide to tray**. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
 
 **Prebacivanje ekrana pogledom iz terminala**: prvo jednom kalibracija, zatim dva terminala:
 
@@ -68,7 +68,7 @@ python -m app.main                              # terminal 1: aplikacija
 python -m gaze.main --condition normal          # terminal 2: kamera
 ```
 
-Pogledaj drugi ekran i zadrži pogled oko pola sekunde. Fokus prelazi na gornji prozor na tom ekranu. Na KDE-u su dok `app.main` radi svi ostali prozori zatamnjeni, da se vidi koji ima fokus.
+Pogledaj drugi ekran i zadrži pogled oko pola sekunde. Fokus prelazi na gornji prozor na tom ekranu. S `python -m app.main --mode window` fokus dobiva prozor u koji gledaš, uz mrtvu zonu uz rubove između prozora (`target` u `app/config.yaml`). Na KDE-u su dok `app.main` radi svi ostali prozori zatamnjeni, da se vidi koji ima fokus.
 
 Ako OBS istovremeno koristi kameru, pokreni `gaze` kroz PipeWire: `pw-v4l2 python -m gaze.main --condition normal` (paket `pipewire-v4l2`).
 
@@ -104,7 +104,7 @@ ruff check . && ruff format .        # lint i format
 
 ## Postavke
 
-- `app/config.yaml`: dwell, pauza, prag pouzdanosti, port, isticanje fokusiranog prozora, parametri lažnog pogleda.
+- `app/config.yaml`: dwell, pauza, prag pouzdanosti, port, način rada (ekran ili prozor) i mrtva zona, isticanje fokusiranog prozora, parametri lažnog pogleda.
 - `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, mreža i trajanje točaka, model za ekran, model za točku, zaglađivanje.
 
 Nepoznat ili nedostajući ključ u konfiguraciji je greška, pa se tipfeler odmah vidi.

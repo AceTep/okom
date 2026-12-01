@@ -1,0 +1,131 @@
+"""Window mode: the window under the gaze point, dead zones, and the whole loop with fakes."""
+
+import pytest
+
+from app.backends.base import FocusBackend, Rect, Screen, Window
+from app.config import DecisionConfig, TargetConfig
+from app.decision import DwellDecider
+from app.mapping import window_under_gaze
+from shared.protocol import GazeMessage
+
+SCREENS = [
+    Screen(0, "HDMI-A-1", Rect(0, 0, 1920, 1080)),
+    Screen(1, "eDP-1", Rect(0, 1080, 1920, 1080)),
+]
+# monitor split into two halves, laptop with a big window and a small one on top of it
+LEFT = Window("left", "editor", Rect(0, 0, 960, 1080), "HDMI-A-1", 4, True)
+RIGHT = Window("right", "browser", Rect(960, 0, 960, 1080), "HDMI-A-1", 3, False)
+BIG = Window("big", "terminal", Rect(0, 1080, 1920, 1080), "eDP-1", 1, False)
+SMALL = Window("small", "chat", Rect(1200, 1380, 500, 400), "eDP-1", 2, False)
+WINDOWS = [LEFT, RIGHT, BIG, SMALL]
+DEAD = 100
+
+
+def under(screen: int, x_px: float, y_px: float, windows=WINDOWS) -> str | None:
+    """Window id under a point given in pixels within the screen."""
+    r = SCREENS[screen].rect
+    w = window_under_gaze(SCREENS, windows, screen, x_px / r.w, y_px / r.h, DEAD)
+    return None if w is None else w.id
+
+
+def test_side_by_side_windows_with_dead_zone_on_the_shared_edge() -> None:
+    assert under(0, 400, 500) == "left"
+    assert under(0, 1500, 500) == "right"
+    assert under(0, 900, 500) is None  # 60 px from the border: could be either
+    assert under(0, 1010, 500) is None
+    assert under(0, 850, 500) == "left"  # just outside the dead zone
+
+
+def test_screen_edges_are_not_dead() -> None:
+    assert under(0, 10, 10) == "left"  # probes leave the screen: nothing to confuse
+    assert under(0, 1910, 1070) == "right"
+
+
+def test_window_on_top_wins_and_its_edges_are_dead_from_both_sides() -> None:
+    assert under(1, 1450, 300 + 200) == "small"  # inside the small window on top
+    assert under(1, 300, 500) == "big"
+    assert under(1, 1150, 500) is None  # 50 px left of the small window
+    assert under(1, 1250, 500) is None  # 50 px inside it
+
+
+def test_empty_desktop_and_unknown_screen() -> None:
+    assert under(0, 400, 500, windows=[RIGHT]) is None  # nothing there
+    assert window_under_gaze(SCREENS, WINDOWS, 5, 0.5, 0.5, DEAD) is None
+
+
+def test_border_crossing_does_not_restart_the_dwell() -> None:
+    d = DwellDecider(DecisionConfig(dwell_s=0.4, cooldown_s=0.8, min_conf=0.6, max_gap_s=0.5))
+    d.current = "left"
+    assert d.feed(0.0, "right") is None
+    assert d.feed(0.2, None) is None  # in the dead zone: skipped, dwell keeps running
+    assert d.feed(0.41, "right") == "right"
+
+
+def test_bad_mode_fails_at_load() -> None:
+    with pytest.raises(ValueError, match="target.mode"):
+        TargetConfig(mode="windows", dead_zone_px=100, refresh_s=0.5)
+
+
+class FakeBackend(FocusBackend):
+    name = "fake"
+
+    def __init__(self, windows: list[Window]) -> None:
+        self.windows = list(windows)
+        self.focused: list[str] = []
+        self.snapshots = 0
+
+    def list_screens(self) -> list[Screen]:
+        return SCREENS
+
+    def list_windows(self) -> list[Window]:
+        self.snapshots += 1
+        return self.windows
+
+    def focus(self, window_id: str) -> bool:
+        self.focused.append(window_id)
+        self.windows = [
+            Window(w.id, w.title, w.rect, w.screen, w.stack, w.id == window_id)
+            for w in self.windows
+        ]
+        return True
+
+
+class Script:
+    """Receiver that plays a list of messages, then stops the loop."""
+
+    def __init__(self, messages: list[GazeMessage]) -> None:
+        self.messages = list(messages)
+
+    def recv(self, timeout: float):
+        if not self.messages:
+            raise KeyboardInterrupt
+        return self.messages.pop(0)
+
+
+def gaze(t: float, screen: int, x_px: float, y_px: float) -> GazeMessage:
+    r = SCREENS[screen].rect
+    return GazeMessage(
+        t=t, face=True, users=1, screen=screen, x=x_px / r.w, y=y_px / r.h, conf=0.9, blink=False
+    )
+
+
+def look(start: float, seconds: float, screen: int, x_px: float, y_px: float) -> list:
+    return [gaze(start + i / 30, screen, x_px, y_px) for i in range(round(seconds * 30))]
+
+
+def test_window_mode_loop_focuses_the_window_looked_at() -> None:
+    from app.main import run_window_mode
+
+    backend = FakeBackend(WINDOWS)
+    messages = (
+        look(0.0, 0.3, 0, 1500, 500)  # glance at the right half: too short
+        + look(0.3, 1.0, 0, 400, 500)  # back to the left one, which has focus
+        + look(1.3, 1.0, 0, 960, 500)  # on the border between them: dead zone
+        + look(2.3, 0.6, 0, 1500, 500)  # settle on the right half
+        + look(2.9, 1.0, 1, 1450, 500)  # then the small window on the laptop
+    )
+    decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
+    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0)
+    with pytest.raises(KeyboardInterrupt):
+        run_window_mode(backend, Script(messages), None, decider, cfg)
+    assert backend.focused == ["right", "small"]

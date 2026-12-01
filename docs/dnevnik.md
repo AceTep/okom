@@ -667,3 +667,24 @@ Dakle slaba ocjena nije bila (samo) zbog svjetla: model je gledao krivu os.
 - Vrijeme nestajanja točke i njezina veličina premješteni su u `gaze/config.yaml` (`monitor`).
 
 166 testova prolazi.
+
+### Prebacivanje po prozorima (prozor ispod točke pogleda)
+
+**Cilj:** fokus dobiva prozor u koji korisnik gleda, a ne više samo gornji prozor ekrana. Ovo je bio cilj Spajanja 2, a sad je moguće jer `gaze.main` šalje točku pogleda (`x`, `y`).
+
+**Način rada** (`target.mode` u `app/config.yaml`, `python -m app.main --mode window`, u launcheru kvačica **Focus window under gaze**):
+- `screen` (zadano, kao dosad): gornji prozor ekrana u koji se gleda.
+- `window`: najgornji prozor ispod točke pogleda.
+
+**Mrtva zona:** točka promaši oko 200 px, pa je uz granicu između dva prozora odgovor slučajan. Točka se ne računa ako bi je pomak od `dead_zone_px` (zadano 100 px) u bilo kojem od četiri smjera stavio u drugi prozor ili na prazan desktop. Pomaci koji izlaze s ekrana se ne gledaju, pa rubovi ekrana nisu mrtvi. Isto pravilo pokriva prozore jedan pokraj drugog i prozor preko prozora, bez posebnih slučajeva.
+
+**Odluka:** ista pravila kao za ekrane (dwell 0,4 s, pauza 0,8 s, razmak). Logika je sad općenita (`DwellDecider`), a meta je indeks ekrana ili ID prozora. Uzorak u mrtvoj zoni preskače se kao treptaj: ne pomiče dwell niti ga ponovno pokreće. Zato prelazak pogleda preko granice ne briše već skupljeno vrijeme.
+
+**Popis prozora:** čita se iz backenda najviše svakih 0,5 s (`refresh_s`) i odmah nakon svake promjene fokusa, a ne za svaki od 30 uzoraka u sekundi. Iz tog popisa odluka zna i koji je prozor aktivan, pa radi i kad backend ne javlja promjene fokusa.
+
+**Provjereno**
+- Testovi s lažnim prozorima: polovice ekrana, mali prozor preko velikog, prazan desktop, rubovi ekrana.
+- Cijela petlja s lažnim backendom: kratak pogled ne prebacuje, granica ne prebacuje, a pravi pogled prebacuje na desnu polovicu pa na mali prozor na drugom ekranu.
+- Mapiranje na stvarnom popisu prozora s KDE-a, bez mijenjanja fokusa: sredina monitora daje Firefox, sredina laptopa VS Code, a donji panel ništa.
+- S kamerom tek treba isprobati.
+- 174 testa prolaze.

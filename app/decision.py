@@ -1,11 +1,13 @@
-"""Decide when gaze has settled on another screen.
+"""Decide when gaze has settled on another target: a screen, or a window.
 
 Pure logic, no I/O: time comes from the message timestamps, so it can be
-tested without a camera, a network or windows.
+tested without a camera, a network or windows. The same rules (dwell,
+cooldown, gap) apply whatever the target is, a screen index or a window id.
 """
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from dataclasses import dataclass
 
 from app.config import DecisionConfig
@@ -13,24 +15,24 @@ from shared.protocol import GazeMessage
 
 
 @dataclass
-class ScreenDecider:
+class DwellDecider:
     cfg: DecisionConfig
-    current: int | None = None  # screen that currently has focus, if known
-    _candidate: int | None = None
+    current: Hashable | None = None  # target that currently has focus, if known
+    _candidate: Hashable | None = None
     _since: float = 0.0
     _last_usable: float | None = None
     _last_switch: float | None = None
 
-    def set_current(self, screen: int | None) -> bool:
-        """Focus moved to `screen` outside of this decider (click, Alt+Tab, our own switch).
+    def set_current(self, target: Hashable | None) -> bool:
+        """Focus moved to `target` outside of this decider (click, Alt+Tab, our own switch).
 
         Returns True if that changed what the decider believed. A dwell towards
-        the screen that now has focus is pointless, so it is dropped.
+        the target that now has focus is pointless, so it is dropped.
         """
-        if screen == self.current:
+        if target == self.current:
             return False
-        self.current = screen
-        if self._candidate == screen:
+        self.current = target
+        if self._candidate == target:
             self._candidate = None
         return True
 
@@ -40,20 +42,30 @@ class ScreenDecider:
             msg.face and not msg.blink and msg.screen is not None and msg.conf >= self.cfg.min_conf
         )
 
-    def update(self, msg: GazeMessage) -> int | None:
-        """Feed one message. Returns a screen index exactly when focus should move there."""
+    def update(self, msg: GazeMessage) -> Hashable | None:
+        """Screen mode: the message's screen is the target."""
         if not self.usable(msg):
             return None  # skipped: neither advances nor resets the dwell
-        t = msg.t
+        return self.feed(msg.t, msg.screen)
+
+    def feed(self, t: float, target: Hashable | None) -> Hashable | None:
+        """One usable sample looking at `target` (None: no clear target, e.g. a window edge).
+
+        Returns the target exactly when focus should move there. A None target is
+        skipped like a blink: it neither advances nor resets the dwell, so looking
+        across a border does not restart it.
+        """
+        if target is None:
+            return None
         if self._last_usable is not None and t - self._last_usable > self.cfg.max_gap_s:
             self._candidate = None
         self._last_usable = t
 
-        if msg.screen == self.current:
+        if target == self.current:
             self._candidate = None
             return None
-        if msg.screen != self._candidate:
-            self._candidate = msg.screen
+        if target != self._candidate:
+            self._candidate = target
             self._since = t
         if t - self._since < self.cfg.dwell_s:
             return None
