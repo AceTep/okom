@@ -76,6 +76,12 @@ class PointConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class MonitorConfig:
+    stale_s: float
+    dot_radius_px: int
+
+
+@dataclass(frozen=True, slots=True)
 class SmoothingConfig:
     enabled: bool
     min_cutoff_hz: float
@@ -92,6 +98,7 @@ class GazeConfig:
     udp: UdpConfig
     model: ModelConfig
     point: PointConfig
+    monitor: MonitorConfig
     smoothing: SmoothingConfig
 
 

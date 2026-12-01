@@ -53,6 +53,10 @@ point:
   feature_set: head+eyes  # head | eyes | head+eyes | head+eyes+posture (one ridge per screen)
   ridge_alpha: 1.0        # regularisation; larger = smoother but pulled towards the centre
 
+monitor:                  # gaze.monitor, the gaze dot
+  stale_s: 0.5            # hide the dot when no message came for this long (engine stopped)
+  dot_radius_px: 14
+
 smoothing:
   enabled: true       # One Euro filter on the features before the model
   min_cutoff_hz: 1.0  # smoothing while steady (lower = smoother, more lag)

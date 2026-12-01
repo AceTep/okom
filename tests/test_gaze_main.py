@@ -127,3 +127,36 @@ def test_sender_copies_every_message_to_each_port() -> None:
         sender.close()
         for s in listeners:
             s.close()
+
+
+class FlakySocket:
+    """sendto fails for chosen ports, like an unreachable target."""
+
+    def __init__(self, failing: set[int]) -> None:
+        self.failing = failing
+        self.delivered: list[int] = []
+
+    def sendto(self, data: bytes, target: tuple[str, int]) -> None:
+        if target[1] in self.failing:
+            raise OSError("network unreachable")
+        self.delivered.append(target[1])
+
+    def close(self) -> None:
+        pass
+
+
+def test_sender_counts_and_warns_per_port(caplog) -> None:
+    from gaze.sender import GazeSender
+    from shared.protocol import GazeMessage
+
+    msg = GazeMessage(t=1.0, face=True, users=1, screen=0, x=0.3, y=0.4, conf=0.9, blink=False)
+    sender = GazeSender("127.0.0.1", [5555, 5556])
+    sender._sock = FlakySocket({5556})
+    sender.send(msg)
+    sender._sock.failing = {5555, 5556}
+    sender.send(msg)
+    sender.send(msg)
+    assert sender.sent == 1  # only the first message reached anything
+    assert sender.failed == {5555: 2, 5556: 3}
+    warned = [r.getMessage() for r in caplog.records if "cannot send" in r.getMessage()]
+    assert len(warned) == 2 and ":5556" in warned[0] and ":5555" in warned[1]

@@ -387,8 +387,10 @@ class Launcher(QWidget):
             self._report_calibration()
             return
         elif self._mode == "running" and label == OPTIONAL:
-            # only the dot is gone; the engine and the app keep working without it
+            # only the dot is gone; the engine and the app keep working without it.
+            # No refresh(): it would overwrite the error with "Running…".
             self._error(f"{label} stopped (exit code {code}), see the log.")
+            return
         elif self._mode == "running":
             # one of the two died on its own: stop the other, it is useless alone
             self._error(f"{label} stopped unexpectedly (exit code {code}), see the log.")

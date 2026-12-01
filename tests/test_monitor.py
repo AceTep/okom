@@ -48,3 +48,23 @@ def test_csv_log(tmp_path) -> None:
         rows = list(csv.DictReader(f))
     assert [r["screen"] for r in rows] == ["", "1"]
     assert rows[1]["x"] == "0.2500" and rows[0]["received"] == "2.500"
+
+
+def test_dot_always_uses_x11_on_linux() -> None:
+    import pytest
+
+    from gaze.monitor import qt_platform
+
+    assert qt_platform("linux", {"DISPLAY": ":0"}) == "xcb"
+    # a Wayland window could take the focus, so an exported wayland choice is overridden
+    assert qt_platform("linux", {"DISPLAY": ":0", "QT_QPA_PLATFORM": "wayland"}) == "xcb"
+    with pytest.raises(RuntimeError, match="X11"):
+        qt_platform("linux", {"WAYLAND_DISPLAY": "wayland-0"})
+    assert qt_platform("win32", {}) is None
+
+
+def test_csv_rows_reach_the_disk_before_close(tmp_path) -> None:
+    log = CsvLog(tmp_path / "run.csv")
+    log.write(msg(), received=1.0)
+    assert log.path.read_text().count("\n") == 2  # header + row, readable while still open
+    log.close()

@@ -71,6 +71,21 @@ def candidates():
     yield "mlp [head+eyes]", make_mlp, FEATURE_SETS["head+eyes"]
 
 
+def coverage_problem(rec, blink: float) -> str | None:
+    """Why a recording cannot be used for the point models, or None.
+
+    Every screen needs a face on a few points, or its model cannot be trained."""
+    data = build_dataset([rec], FEATURE_SETS["head"], blink)
+    for s, screen in enumerate(rec.meta["screens"]):
+        points = len(np.unique(data.group[data.screen == s]))
+        if points < MIN_POINTS_FOR_POINT_MODEL:
+            return (
+                f"screen {s} ({screen['name']}) has a face on {points} point(s), "
+                f"need at least {MIN_POINTS_FOR_POINT_MODEL}"
+            )
+    return None
+
+
 def errors(rec, names, factory, blink: float) -> np.ndarray | None:
     data = build_dataset([rec], names, blink)
     sizes = np.array([(s["w"], s["h"]) for s in rec.meta["screens"]], dtype=np.float64)
@@ -126,10 +141,16 @@ def main() -> None:
         )
     blink = load_config().features.blink_threshold
     summary: dict[str, list[float]] = {}
-    recs = [load(p) for p in paths]
-    for rec in recs:
+    recs = []
+    for path in paths:
+        rec = load(path)
         sizes = ", ".join(f"{s['name']} {s['w']}x{s['h']}" for s in rec.meta["screens"])
         log.info("=== %s (%s)", rec.path.name, sizes)
+        problem = coverage_problem(rec, blink)
+        if problem:
+            log.error("  cannot evaluate: %s", problem)
+            continue
+        recs.append(rec)
         for label, factory, names in candidates():
             err = errors(rec, names, factory, blink)
             if err is None:
@@ -142,7 +163,7 @@ def main() -> None:
                 err.mean(),
                 np.percentile(err, 90),
             )
-    if len(paths) > 1:
+    if len(recs) > 1:
         log.info("=== median error over recordings (median of the per-recording medians)")
         for label, values in sorted(summary.items(), key=lambda kv: np.median(kv[1])):
             log.info("  %-30s %4.0f px   (%s)", label, np.median(values), len(values))

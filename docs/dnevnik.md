@@ -657,3 +657,13 @@ Dakle slaba ocjena nije bila (samo) zbog svjetla: model je gledao krivu os.
 - `gaze.main` s modelom točke i dalje radi na 29,9 FPS. Kamera se nakon gašenja vraća u početno stanje.
 - Točka uživo s licem tek treba isprobati.
 - 162 testa prolaze.
+
+**Pregled koda prije mergea** našao je 7 stvari. Sve su popravljene:
+- Launcher je grešku "monitor stopped" odmah prebrisao porukom "Running…" (falio je `return`).
+- Uz izvezen `QT_QPA_PLATFORM=wayland` ili bez XWaylanda, točka bi postala običan Wayland prozor preko cijelog ekrana, pa bi joj `app/` mogao dati fokus. Sad je na Linuxu uvijek X11, a bez X11 točka odbija pokretanje uz jasnu poruku. Provjereno uživo s `QT_QPA_PLATFORM=wayland`: KDE backend je i dalje ne vidi.
+- `eval.point_accuracy` se rušio, ili tiho davao NaN, na snimanju bez lica na jednom ekranu. Takva snimanja sad se preskaču uz poruku.
+- Pošiljatelj broji poruku kao poslanu samo ako je stigla barem na jedan port, a grešku javlja za svaki port posebno.
+- CSV se piše redak po redak, pa i kad se točka sruši ostaju svi redovi.
+- Vrijeme nestajanja točke i njezina veličina premješteni su u `gaze/config.yaml` (`monitor`).
+
+166 testova prolazi.

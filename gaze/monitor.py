@@ -6,9 +6,11 @@
 A separate process that only listens: gaze.main sends a copy of every message
 to udp.monitor_port, so the dot can crash or be closed without touching the
 engine or app/. One transparent window per screen lets clicks and typing pass
-through and never takes focus. On Linux it runs through X11 (XWayland under
-Wayland): there the window manager leaves the window alone (override-redirect),
-so it stays on top, is not dimmed and is never a focus target for app/.
+through and never takes focus. On Linux it always runs through X11 (XWayland
+under Wayland): there the window manager leaves the window alone
+(override-redirect), so it stays on top, is not dimmed and is never a focus
+target for app/. A Wayland window could be all of that, so without X11 the dot
+refuses to start rather than risk taking the focus.
 
 Orange dot: confident screen and point. Grey ring: unsure, at the last
 confident place. Nothing: no face, or no message for a while.
@@ -24,17 +26,32 @@ import signal
 import socket
 import sys
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from gaze.config import MonitorConfig, load_config
 from shared.logs import setup_logging
 from shared.protocol import GazeMessage, ProtocolError
 
 log = logging.getLogger("gaze.monitor")
 
 GAZE_DIR = Path(__file__).resolve().parent.parent / "data" / "gaze"
-STALE_S = 0.5  # hide the dot when no message came for this long (engine stopped)
-DOT_RADIUS_PX = 14
+
+
+def qt_platform(platform: str, env: Mapping[str, str]) -> str | None:
+    """Qt platform plugin to force, None to leave Qt's choice (Windows, macOS).
+
+    Raises RuntimeError on Linux without X11: as a Wayland window the dot could
+    become the focus target, so it does not start at all."""
+    if not platform.startswith("linux"):
+        return None
+    if env.get("DISPLAY"):
+        return "xcb"  # also when QT_QPA_PLATFORM=wayland is set: that would be the trap
+    raise RuntimeError(
+        "the gaze dot needs X11 (XWayland under Wayland) and DISPLAY is not set; "
+        "without it the dot would be an ordinary window that app/ could focus"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +65,7 @@ class Dot:
 class DotState:
     """Which dot to draw, from the stream of messages (pure logic, tested)."""
 
-    def __init__(self, stale_s: float = STALE_S) -> None:
+    def __init__(self, stale_s: float) -> None:
         self.stale_s = stale_s
         self._last: GazeMessage | None = None
         self._received = 0.0
@@ -79,7 +96,8 @@ class CsvLog:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self._file = path.open("w", newline="")
+        # line buffered: every row reaches the disk even if the dot is killed
+        self._file = path.open("w", newline="", buffering=1)
         self._writer = csv.writer(self._file)
         self._writer.writerow(self.FIELDS)
 
@@ -123,11 +141,12 @@ def read_messages(sock: socket.socket) -> list[GazeMessage]:
             log.debug("skipped a malformed message: %s", exc)
 
 
-def run(port: int, host: str, csv_path: Path | None) -> None:
+def run(port: int, host: str, cfg: MonitorConfig, csv_path: Path | None) -> None:
     # Before Qt starts: X11 keeps an override-redirect window on top and out of
     # the window manager's lists; Wayland has no such window.
-    if sys.platform.startswith("linux") and os.environ.get("DISPLAY"):
-        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+    plugin = qt_platform(sys.platform, os.environ)
+    if plugin:
+        os.environ["QT_QPA_PLATFORM"] = plugin
 
     from PySide6.QtCore import QPointF, Qt, QTimer
     from PySide6.QtGui import QColor, QPainter, QPen
@@ -136,7 +155,8 @@ def run(port: int, host: str, csv_path: Path | None) -> None:
     from gaze.overlay import ordered_qt_screens
 
     app = QApplication.instance() or QApplication(sys.argv)
-    state = DotState()
+    state = DotState(cfg.stale_s)
+    radius = cfg.dot_radius_px
     flags = {"stop": False}
 
     class DotWindow(QWidget):
@@ -174,7 +194,7 @@ def run(port: int, host: str, csv_path: Path | None) -> None:
             else:
                 p.setPen(QPen(QColor(150, 150, 150, 220), 3))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(centre, DOT_RADIUS_PX, DOT_RADIUS_PX)
+            p.drawEllipse(centre, radius, radius)
             p.end()
 
     windows = []
@@ -229,18 +249,19 @@ def run(port: int, host: str, csv_path: Path | None) -> None:
 
 
 def main() -> None:
-    from gaze.config import load_config
-
     setup_logging("monitor", "%(asctime)s %(message)s")
     parser = argparse.ArgumentParser(description="Show the gaze point as a dot on the screens.")
     parser.add_argument(
         "--csv", action="store_true", help="also save every message to data/gaze/<time>.csv"
     )
     args = parser.parse_args()
-    udp = load_config().udp
+    cfg = load_config()
+    udp = cfg.udp
     path = GAZE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}.csv" if args.csv else None
     try:
-        run(udp.monitor_port, udp.host, path)
+        run(udp.monitor_port, udp.host, cfg.monitor, path)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
     except OSError as exc:
         raise SystemExit(f"cannot listen on udp://{udp.host}:{udp.monitor_port}: {exc}") from None
 
