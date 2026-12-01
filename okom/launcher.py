@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.config import load_config as load_app_config
 from gaze.selection import read_recordings
 from okom.commands import (
     MODEL_FILE,
@@ -151,6 +152,11 @@ class Launcher(QWidget):
         if not can_share_camera():
             self.share_camera.setEnabled(False)
             self.share_camera.setToolTip("Needs pw-v4l2 (Fedora: sudo dnf install pipewire-v4l2)")
+        self.window_mode = QCheckBox("Focus window under gaze")
+        self.window_mode.setToolTip(
+            "On: the window you look at gets focus. Off: the top window of the screen you look at"
+        )
+        self.window_mode.setChecked(load_app_config().target.mode == "window")
         self.gaze_dot = QCheckBox("Show gaze dot")
         self.gaze_dot.setToolTip(
             "Draw a dot where OKOM thinks you look (gaze.monitor); clicks pass through it"
@@ -170,6 +176,7 @@ class Launcher(QWidget):
         controls.addWidget(self.calibrate_btn, 1, 0)
         controls.addWidget(self.start_btn, 1, 1)
         controls.addWidget(self.hide_btn, 1, 2)
+        controls.addWidget(self.window_mode, 2, 1)
         controls.addWidget(self.gaze_dot, 2, 2)
 
         self.status = QLabel()
@@ -298,6 +305,7 @@ class Launcher(QWidget):
         self.condition.setEnabled(not busy)
         self.share_camera.setEnabled(not busy and can_share_camera())
         self.gaze_dot.setEnabled(not busy)
+        self.window_mode.setEnabled(not busy)
         self.calibrate_btn.setEnabled(not busy and self.model_ok and bool(condition))
         can_start = self.model_ok and self.calibration is not None and self.calibration.usable
         self.start_btn.setEnabled(self._mode == "running" or (not busy and can_start))
@@ -330,8 +338,12 @@ class Launcher(QWidget):
         if self._mode != "idle" or not self.start_btn.isEnabled():
             return
         self._mode = "running"
+        mode = "window" if self.window_mode.isChecked() else "screen"
         for cmd in start_commands(
-            self.calibration.path, self.share_camera.isChecked(), self.gaze_dot.isChecked()
+            self.calibration.path,
+            self.share_camera.isChecked(),
+            self.gaze_dot.isChecked(),
+            mode,
         ):
             self._run(cmd)
         self.refresh()

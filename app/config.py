@@ -24,6 +24,20 @@ class DecisionConfig:
     max_gap_s: float
 
 
+TARGET_MODES = ("screen", "window")
+
+
+@dataclass(frozen=True, slots=True)
+class TargetConfig:
+    mode: str
+    dead_zone_px: float
+    refresh_s: float
+
+    def __post_init__(self) -> None:  # fail at start-up, not at the first gaze sample
+        if self.mode not in TARGET_MODES:
+            raise ValueError(f"target.mode must be one of {TARGET_MODES}, got {self.mode!r}")
+
+
 @dataclass(frozen=True, slots=True)
 class HighlightConfig:
     dim_inactive: bool
@@ -47,6 +61,7 @@ class MockGazeConfig:
 class AppConfig:
     udp: UdpConfig
     decision: DecisionConfig
+    target: TargetConfig
     highlight: HighlightConfig
     x11: X11Config
     mock_gaze: MockGazeConfig

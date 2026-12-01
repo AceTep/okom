@@ -42,10 +42,15 @@ def calibrate_command(condition: str, share_camera: bool) -> Command:
 OPTIONAL = "monitor"  # the gaze dot: may stop without stopping the others
 
 
-def start_commands(recording: Path, share_camera: bool, gaze_dot: bool = False) -> list[Command]:
-    """The exact recording shown in the launcher is the one gaze.main trains on."""
+def start_commands(
+    recording: Path, share_camera: bool, gaze_dot: bool = False, mode: str | None = None
+) -> list[Command]:
+    """The exact recording shown in the launcher is the one gaze.main trains on.
+
+    mode ("screen" or "window") overrides target.mode in app/config.yaml."""
+    app_args = ["--mode", mode] if mode else []
     commands = [
-        python_module("app", "app.main"),
+        python_module("app", "app.main", *app_args),
         python_module(
             "gaze", "gaze.main", "--recording", str(recording), share_camera=share_camera
         ),

@@ -10,6 +10,12 @@ decision:
   min_conf: 0.6     # samples below this confidence are ignored
   max_gap_s: 0.5    # a longer gap between usable samples restarts the dwell
 
+target:
+  mode: screen        # screen: the topmost window of the screen looked at
+                      # window: the window under the gaze point (uses x, y from gaze.main)
+  dead_zone_px: 100   # window mode: no decision this close to a border between two windows
+  refresh_s: 0.5      # window mode: re-read the window list this often, and after every switch
+
 highlight:
   dim_inactive: true  # KDE: dim every window except the focused one while app.main runs
                       # (KWin's "Dim Inactive" effect, restored on exit; no-op elsewhere)

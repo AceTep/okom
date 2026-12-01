@@ -84,7 +84,7 @@ def test_switch_falls_back_to_next_window() -> None:
 def test_follow_focus_maps_output_to_screen() -> None:
     from app.backends.base import FocusEvents
     from app.config import DecisionConfig
-    from app.decision import ScreenDecider
+    from app.decision import DwellDecider
     from app.main import follow_focus
 
     class Events(FocusEvents):
@@ -97,7 +97,7 @@ def test_follow_focus_maps_output_to_screen() -> None:
         def close(self):
             pass
 
-    d = ScreenDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current=0)
+    d = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current=0)
     index = {s.name: s.index for s in SCREENS}
     events = Events(["eDP-1", None, "DP-9"])
     follow_focus(events, index, d)

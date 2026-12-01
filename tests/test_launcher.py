@@ -117,3 +117,8 @@ def test_gaze_dot_command_only_when_asked() -> None:
     with_dot = start_commands(Path("/d/x"), share_camera=True, gaze_dot=True)
     assert [c.label for c in with_dot] == ["app", "gaze", OPTIONAL]
     assert with_dot[2].args == ["-m", "gaze.monitor"]  # never through pw-v4l2: no camera
+
+
+def test_mode_is_passed_to_the_app() -> None:
+    app, _ = start_commands(Path("/d/x"), share_camera=False, mode="window")
+    assert app.args == ["-m", "app.main", "--mode", "window"]

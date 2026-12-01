@@ -1,5 +1,5 @@
 from app.config import DecisionConfig
-from app.decision import ScreenDecider
+from app.decision import DwellDecider
 from shared.protocol import GazeMessage
 
 CFG = DecisionConfig(dwell_s=0.4, cooldown_s=0.8, min_conf=0.6, max_gap_s=0.5)
@@ -12,7 +12,7 @@ def msg(t: float, screen: int | None, **kw) -> GazeMessage:
     return GazeMessage(**base)
 
 
-def run(decider: ScreenDecider, start: float, end: float, screen: int | None, **kw) -> list:
+def run(decider: DwellDecider, start: float, end: float, screen: int | None, **kw) -> list:
     """Feed samples at 30 Hz in [start, end) and return (t, switch) for every switch."""
     out = []
     n = round((end - start) / DT)
@@ -25,7 +25,7 @@ def run(decider: ScreenDecider, start: float, end: float, screen: int | None, **
 
 
 def test_switch_after_dwell() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     switches = run(d, 0.0, 1.0, 1)
     assert len(switches) == 1
     t, screen = switches[0]
@@ -35,7 +35,7 @@ def test_switch_after_dwell() -> None:
 
 
 def test_short_glance_does_not_switch() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 0.3, 1) == []
     assert run(d, 0.3, 0.6, 0) == []
     assert run(d, 0.6, 0.9, 1) == []  # dwell restarted, 0.3 s is not enough
@@ -43,12 +43,12 @@ def test_short_glance_does_not_switch() -> None:
 
 
 def test_looking_at_current_screen_never_switches() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 3.0, 0) == []
 
 
 def test_blink_does_not_reset_dwell() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 0.2, 1) == []
     assert run(d, 0.2, 0.35, 1, blink=True) == []
     switches = run(d, 0.35, 0.6, 1)
@@ -57,7 +57,7 @@ def test_blink_does_not_reset_dwell() -> None:
 
 
 def test_unusable_samples_are_ignored() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 2.0, 1, face=False) == []
     assert run(d, 2.0, 4.0, None) == []
     assert run(d, 4.0, 6.0, 1, conf=0.3) == []
@@ -65,7 +65,7 @@ def test_unusable_samples_are_ignored() -> None:
 
 
 def test_long_gap_restarts_dwell() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 0.3, 1) == []
     # face lost for 2 s, then back on screen 1: dwell starts again from 2.3
     switches = run(d, 2.3, 3.0, 1)
@@ -73,7 +73,7 @@ def test_long_gap_restarts_dwell() -> None:
 
 
 def test_cooldown_delays_switch_back() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     ((t1, _),) = run(d, 0.0, 0.5, 1)
     switches = run(d, 0.5, 2.0, 0)
     assert switches and switches[0][1] == 0
@@ -81,18 +81,18 @@ def test_cooldown_delays_switch_back() -> None:
 
 
 def test_unknown_start_switches_to_first_settled_screen() -> None:
-    d = ScreenDecider(CFG, current=None)
+    d = DwellDecider(CFG, current=None)
     switches = run(d, 0.0, 1.0, 0)
     assert [s for _, s in switches] == [0]
 
 
 def test_switches_once_per_change() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert len(run(d, 0.0, 5.0, 1)) == 1
 
 
 def test_manual_focus_change_updates_current() -> None:
-    d = ScreenDecider(CFG, current=0)
+    d = DwellDecider(CFG, current=0)
     assert run(d, 0.0, 0.3, 1) == []  # dwelling towards screen 1...
     assert d.set_current(1) is True  # ...when the user clicks a window there
     assert d.current == 1
