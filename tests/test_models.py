@@ -277,8 +277,15 @@ def test_quick_recalibration_corrects_a_shifted_posture(tmp_path) -> None:
     a = build_dataset([base], ("pitch", "yaw"), 0.5)
     b = build_dataset([quick], ("pitch", "yaw"), 0.5)
     both = with_quick(a, b)
-    assert len(both.screen) == len(a.screen) + round(len(a.screen) / len(b.screen)) * len(b.screen)
+    for s in (0, 1):  # per screen, the quick samples weigh about as much as the base ones
+        n_base, n_quick = np.sum(a.screen == s), np.sum(both.screen == s) - np.sum(a.screen == s)
+        assert abs(n_quick - n_base) <= np.sum(b.screen == s) / 2
     assert not set(both.group[len(a.screen) :]) & set(a.group)  # quick points are their own units
+    lopsided = with_quick(a, _drop(b, (b.screen == 1) & (b.group % 100 != 8)))  # screen 1: 1 point
+    for s in (0, 1):
+        n_base = np.sum(a.screen == s)
+        n_quick = np.sum(lopsided.screen == s) - n_base
+        assert abs(n_quick - n_base) <= np.sum(b.screen == s) / 2
 
     data = build_dataset([test], HEAD, 0.5)
     sizes = np.tile([1920.0, 1080.0], (len(data.screen), 1))
@@ -312,3 +319,9 @@ def test_quick_quality_and_listing(tmp_path) -> None:
     blind = drop_faces(fake_session(only=QUICK, seed=3), screen=1)
     lost = save(blind, cfg, "normalq2", out_dir=tmp_path, extra_meta=extra)
     assert record_quick_quality(lost, base, cfg).verdict == "unusable"
+
+
+def _drop(d, mask):
+    from gaze.models import _take
+
+    return _take(d, ~mask)

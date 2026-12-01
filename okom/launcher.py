@@ -156,7 +156,10 @@ class Launcher(QWidget):
         self.window_mode.setToolTip(
             "On: the window you look at gets focus. Off: the top window of the screen you look at"
         )
-        self.window_mode.setChecked(load_app_config().target.mode == "window")
+        try:
+            self.window_mode.setChecked(load_app_config().target.mode == "window")
+        except (OSError, ValueError, TypeError) as exc:  # app.main will report it on Start
+            log.warning("app/config.yaml: %s", exc)
         self.gaze_dot = QCheckBox("Show gaze dot")
         self.gaze_dot.setToolTip(
             "Draw a dot where OKOM thinks you look (gaze.monitor); clicks pass through it"

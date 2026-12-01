@@ -772,3 +772,27 @@ Krivih prozora nema ni u jednom slučaju. Okomita greška je gotovo ista (92 pre
 185 testova prolazi.
 
 **Odluka (Mateo):** zadana mreža je sada **5×5** (`calibration.grid_rows: 5`). Puna kalibracija radi se rijetko, a za svaki dan postoji brza od 16 s, pa 20 s više jednom vrijedi 3 boda. 6×5 nije uzeto: šesti stupac pomaže samo vodoravno, gdje je točnost već 96–100 %, a nije ni izmjereno. Stare kalibracije 5×3 i dalje rade, a brza kalibracija ih ispravlja, jer kutovi i sredina leže na istim mjestima u obje mreže. Lažne kalibracije u testovima sad imaju vlastitu mrežu 5×3, neovisnu o zadanoj.
+
+### Pregled koda prije mergea (prebacivanje po prozorima i brza kalibracija)
+
+Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
+
+**1. Kapci nakon treptaja.** One Euro filter zaglađuje cijeli vektor značajki, pa i kapke, a oznaka treptaja dolazi iz sirovih značajki. Nekoliko slika nakon treptaja zato više nije označeno kao treptaj, a zaglađeni kapci još izgledaju zatvoreno. Model točke, koji treptaje nikad nije vidio, tada spušta točku prema dnu. Izmjereno na snimanjima uz zaglađivanje kao uživo: 0,1 % slika, do 100 ms nakon treptaja. **Popravak:** kapci ostaju sirovi (`gaze/main.py: smooth_features`), kao i u učenju.
+
+**2. Loša brza kalibracija ocijeni se kao dobra.** Ako korisnik na nekim od 5 točaka gleda krivo mjesto, snimka je "good" i tiho kvari kalibraciju. Izmjerene su dvije provjere na 42 para snimanja, uz umjetno pokvarenu brzu snimku (na dva kuta oči gledaju sredinu):
+- ostatak nakon ispravka (svaka brza točka predviđena iz osnove i ostale četiri): ispravne do 1222 px, pokvarene od 1147 px;
+- odstupanje točke od zajedničkog pomaka: ispravne do 1136 px, pokvarene 929–1000 px. Svaka granica odbacila bi 30–75 % ispravnih brzih kalibracija.
+
+**Zaključak:** s 5 točaka nije moguće pouzdano razlikovati "danas sjedim drugačije" od "gledao sam krivo mjesto", jer se kod promjene držanja mijenja i mjerilo, a ne samo pomak. Provjera se ne dodaje, a ograničenje se navodi u radu. Zaštite već postoje tijekom snimanja: točka čeka bez lica i kod krivog ekrana. Loša brza kalibracija lako se zamijeni novom (16 s) ili punom, a `calibration.use_quick: false` je potpuno isključuje.
+
+**Sitnice, sve popravljene**
+- Mrtva zona je provjeravala samo 4 smjera na punoj udaljenosti. Promašivala je kut prozora po dijagonali i prozor uži od mrtve zone. Sad provjerava 8 smjerova na pola i na punoj udaljenosti.
+- Dwell je ubrajao vrijeme provedeno na granici ili desktopu: dvije slike na prozoru B, pa 0,4 s na granici, pa jedna slika na B prebacivale su fokus. Sad se dwell za to vrijeme pauzira.
+- Kad backend ne odgovara, popis prozora se ponovno čita tek nakon `refresh_s`, a greška se zapisuje jednom u 10 s, ne 30 puta u sekundi.
+- Tipfeler u `app/config.yaml` više ne ruši launcher prije otvaranja. Greška se zapiše, a javi je `app.main` na Startu.
+- Launcher više ne kaže "corrected by a quick calibration" kad je `use_quick: false`.
+- Kad za uvjet postoji samo brza snimka (osnova obrisana), poruka je sad "nema kalibracije", a ne "sve su neupotrebljive".
+- Težina brze snimke računa se po ekranu, kao što je i izmjerena.
+- Vrijeme čekanja nakon vlastitog prebacivanja je u configu (`target.settle_s`).
+
+191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.

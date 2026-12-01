@@ -18,10 +18,12 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from gaze.calibration import Recording, load
 from gaze.camera import Camera
 from gaze.config import GazeConfig, load_config
-from gaze.features import extract, is_blinking, primary_face
+from gaze.features import FEATURE_NAMES, extract, is_blinking, primary_face
 from gaze.landmarks import LandmarkDetector
 from gaze.models import PointPredictor, ScreenPredictor, train_point_predictor, train_predictor
 from gaze.selection import choose, quick_for, read_recordings
@@ -34,6 +36,18 @@ from shared.signals import sigterm_as_keyboard_interrupt
 log = logging.getLogger("gaze.main")
 
 _STATUS_EVERY_S = 2.0
+_LIDS = [FEATURE_NAMES.index(n) for n in ("blink_right", "blink_left")]
+
+
+def smooth_features(smooth: OneEuroFilter, t: float, raw: np.ndarray) -> np.ndarray:
+    """Smoothed feature vector, except the eyelids, which stay raw.
+
+    Smoothed lids stay "closed" for ~100 ms after a blink while the frame is no
+    longer flagged as one, and the point model (trained on raw lids, blinks left
+    out) then jumps towards the bottom of the screen."""
+    out = smooth(t, raw)
+    out[_LIDS] = raw[_LIDS]
+    return out
 
 
 def build_message(
@@ -73,7 +87,7 @@ def _choose(condition: str | None) -> Path:
     choice = choose(recordings, condition)
     which = f"with condition {condition!r} " if condition else ""
     if choice is None:
-        if any(condition in (None, r.condition) for r in recordings):
+        if any(condition in (None, r.condition) and not r.quick for r in recordings):
             raise SystemExit(f"every calibration {which}is unusable, calibrate again")
         raise SystemExit(
             f"no calibration {which}yet, record one: "
@@ -176,7 +190,7 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
                     blink = is_blinking(f, cfg.features.blink_threshold)
                     vector = f.vector()
                     if smooth is not None:
-                        vector = smooth(frame.t, vector)
+                        vector = smooth_features(smooth, frame.t, vector)
                 elif smooth is not None:
                     smooth.reset()
                 msg = build_message(

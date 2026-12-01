@@ -81,12 +81,28 @@ class CalibrationInfo:
         return self.quality is None or self.quality.get("verdict") != "unusable"
 
 
+def _use_quick() -> bool:
+    from gaze.config import load_config
+
+    try:
+        return load_config().calibration.use_quick
+    except (OSError, ValueError, TypeError):  # gaze.main reports a broken config on Start
+        return True
+
+
 def _unix(started: str) -> float:
     return time.mktime(time.strptime(started, "%Y-%m-%dT%H:%M:%S"))
 
 
-def chosen_calibration(condition: str, data_dir: Path = CALIBRATION_DIR) -> CalibrationInfo | None:
-    """The calibration Start will use (rule in gaze/selection.py), or None."""
+def chosen_calibration(
+    condition: str, data_dir: Path = CALIBRATION_DIR, use_quick: bool | None = None
+) -> CalibrationInfo | None:
+    """The calibration Start will use (rule in gaze/selection.py), or None.
+
+    use_quick: calibration.use_quick from gaze/config.yaml (read when None); when
+    off, gaze.main ignores quick recordings, so they are not reported either."""
+    if use_quick is None:
+        use_quick = _use_quick()
     choice = choose(read_recordings(data_dir), condition)
     if choice is None:
         return None
@@ -101,14 +117,15 @@ def chosen_calibration(condition: str, data_dir: Path = CALIBRATION_DIR) -> Cali
             quality=r.meta.get("quality"),
             only_weak=choice.weak,
             skipped=tuple((_unix(x.started), x.verdict or "?") for x in choice.skipped),
-            quick_started=_unix(choice.quick.started) if choice.quick else None,
+            quick_started=_unix(choice.quick.started) if choice.quick and use_quick else None,
         )
     except (KeyError, ValueError):
         return None
 
 
 def any_calibration(condition: str, data_dir: Path = CALIBRATION_DIR) -> bool:
-    return any(r.condition == condition for r in read_recordings(data_dir))
+    """A full calibration exists for the condition (a quick one alone is not a calibration)."""
+    return any(r.condition == condition and not r.quick for r in read_recordings(data_dir))
 
 
 def describe_age(started: float, now: float | None = None) -> str:

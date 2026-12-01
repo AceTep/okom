@@ -150,26 +150,40 @@ def build_dataset(
 def with_quick(base: Dataset, quick: Dataset) -> Dataset:
     """base plus a quick recording's samples, repeated so both weigh the same in training.
 
-    The quick samples show how the user sits today, the base covers the whole
-    screen; measured on old/new recording pairs, this halved the share of
-    wrong windows of an old calibration (see docs/dnevnik.md)."""
-    if len(quick.screen) == 0:
-        return base
-    k = max(1, round(len(base.screen) / len(quick.screen)))
-
-    def stack(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        return np.concatenate([a, *([b] * k)])
-
+    Weighed per screen, because the point models are trained per screen: a quick
+    run that lost frames on one screen must not count less there and more on the
+    other. The quick samples show how the user sits today, the base covers the
+    whole screen; measured on old/new recording pairs, this cut the share of
+    wrong windows of an old calibration from 9-17 % to 2-4 % (docs/dnevnik.md)."""
+    parts = [base]
+    for s in np.unique(quick.screen):
+        on = quick.screen == s
+        k = max(1, round(int(np.sum(base.screen == s)) / int(on.sum())))
+        parts += [_take(quick, on, group_offset=1_000_000)] * k  # never a base point's unit
     return Dataset(
-        x=stack(base.x, quick.x),
-        screen=stack(base.screen, quick.screen),
-        group=stack(base.group, quick.group + 1_000_000),  # never the same unit as a base point
-        row=stack(base.row, quick.row),
-        target=stack(base.target, quick.target),
-        t=stack(base.t, quick.t),
+        x=np.concatenate([d.x for d in parts]),
+        screen=np.concatenate([d.screen for d in parts]),
+        group=np.concatenate([d.group for d in parts]),
+        row=np.concatenate([d.row for d in parts]),
+        target=np.concatenate([d.target for d in parts]),
+        t=np.concatenate([d.t for d in parts]),
         names=base.names,
         skipped_no_face=base.skipped_no_face + quick.skipped_no_face,
         skipped_blink=base.skipped_blink + quick.skipped_blink,
+    )
+
+
+def _take(d: Dataset, mask: np.ndarray, group_offset: int = 0) -> Dataset:
+    return Dataset(
+        x=d.x[mask],
+        screen=d.screen[mask],
+        group=d.group[mask] + group_offset,
+        row=d.row[mask],
+        target=d.target[mask],
+        t=d.t[mask],
+        names=d.names,
+        skipped_no_face=0,
+        skipped_blink=0,
     )
 
 

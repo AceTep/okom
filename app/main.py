@@ -26,7 +26,7 @@ log = logging.getLogger("app.main")
 
 _IDLE_TIMEOUT_S = 1.0  # no message for this long counts as "gaze stream stopped"
 _MAX_FOCUS_TRIES = 3  # windows tried on the target screen before giving up
-_SETTLE_S = 1.0  # after our own switch, wait this long for the window list to show it
+_ERROR_LOG_EVERY_S = 10.0  # a failing backend is logged once per this, not per sample
 
 
 def switch_to(backend: FocusBackend, screen_index: int, msg: GazeMessage) -> bool:
@@ -80,8 +80,8 @@ class WindowList:
 
     def get(self, now: float) -> tuple[list[Screen], list[Window]]:
         if now - self._read_at >= self._refresh_s:
+            self._read_at = now  # also when the read fails: retry after refresh_s, not per sample
             self.screens, self.windows = self._backend.snapshot()
-            self._read_at = now
         return self.screens, self.windows
 
     def invalidate(self) -> None:
@@ -136,6 +136,7 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
     # right after a switch the compositor may still report the old window, and
     # believing that would make the decider switch to the same window again.
     switched: tuple[Hashable, float] | None = None
+    last_error_log = float("-inf")
     while True:
         if events is not None and events.poll() is not None:
             lists.invalidate()  # someone (maybe we) changed focus: re-read who is active
@@ -146,10 +147,12 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
         try:
             target = window_target(msg, lists, cfg)
         except Exception:
-            log.exception("reading the window list failed")
+            if time.monotonic() - last_error_log >= _ERROR_LOG_EVERY_S:
+                log.exception("reading the window list failed (not repeated for 10 s)")
+                last_error_log = time.monotonic()
             continue
         active = lists.active_id()
-        if switched is not None and (active == switched[0] or msg.t - switched[1] > _SETTLE_S):
+        if switched is not None and (active == switched[0] or msg.t - switched[1] > cfg.settle_s):
             switched = None
         if switched is None and decider.set_current(active):  # also catches clicks
             log.debug("active window is now %s", decider.current)
