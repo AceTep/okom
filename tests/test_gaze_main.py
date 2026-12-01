@@ -160,3 +160,18 @@ def test_sender_counts_and_warns_per_port(caplog) -> None:
     assert sender.failed == {5555: 2, 5556: 3}
     warned = [r.getMessage() for r in caplog.records if "cannot send" in r.getMessage()]
     assert len(warned) == 2 and ":5556" in warned[0] and ":5555" in warned[1]
+
+
+def test_lids_stay_raw_after_a_blink() -> None:
+    from gaze.main import _LIDS, smooth_features
+
+    f = OneEuroFilter(1.0, 0.05, 1.0)
+    open_eyes = np.zeros(len(FEATURE_NAMES))
+    closed = open_eyes.copy()
+    closed[_LIDS] = 1.0
+    for i in range(10):
+        smooth_features(f, i / 30, open_eyes)
+    for i in range(10, 14):  # a blink of ~130 ms
+        smooth_features(f, i / 30, closed)
+    after = smooth_features(f, 14 / 30, open_eyes)
+    assert list(after[_LIDS]) == [0.0, 0.0]  # not still "half closed" from the blink

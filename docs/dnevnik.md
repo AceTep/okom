@@ -688,3 +688,111 @@ Dakle slaba ocjena nije bila (samo) zbog svjetla: model je gledao krivu os.
 - Mapiranje na stvarnom popisu prozora s KDE-a, bez mijenjanja fokusa: sredina monitora daje Firefox, sredina laptopa VS Code, a donji panel ništa.
 - S kamerom tek treba isprobati.
 - 174 testa prolaze.
+
+### Točnost po rasporedu prozora (`eval.window_accuracy`)
+
+**Povod (Mateo):** prebacivanje po prozorima radi solidno, ali lošije kad su prozori jedan ispod drugog (pola ekrana + dvije četvrtine).
+
+**Alat:** `python -m eval.window_accuracy` pušta snimanja kalibracije kroz pravi način rada po prozorima: točka iz modela `gaze.main` (leave-one-point-out), pa `app.mapping.window_under_gaze`, pa dwell iz `app/config.yaml`. Svaki ekran se dijeli na isti raspored. Za svaku točku kalibracije (0,6 s gledanja) bilježi se je li fokus otišao u pravi prozor, u krivi, ili ga nije bilo. Točke bliže granici od najveće mrtve zone (150 px) izostavljene su u svim retcima, pa retci uspoređuju iste točke. Ekran se uzima kao poznat.
+
+**Pronađena greška:** pogled skroz do desnog ili donjeg ruba model ograniči na točno 1,0. `gaze_pixel` je to pretvarao u piksel tik izvan ekrana, gdje nema prozora. Zbog toga je 6–9 % slika bilo "ničije". Sad 1,0 znači zadnji piksel ekrana. S tim popravkom raspored jedan pokraj drugog skočio je s 91 % na 97 % točno.
+
+**Kapci za okomiti smjer:** kad se gleda dolje, kapci se spuštaju. Blendshapeovi treptaja ispod praga treptaja (`blink_right`, `blink_left`) zato nose informaciju o okomitom smjeru, koju šarenica u web kameri slabo hvata. Novi skup značajki `head+eyes+lids` postao je zadani za točku. Provjereno i između snimanja, zbog lekcije s položajem glave:
+
+| Značajke točke | Unutar snimanja | Između snimanja | Jedan ispod drugog: krivo | Četvrtine: krivo |
+| --- | --- | --- | --- | --- |
+| glava + oči | 201 px | 405 px | 4 % | 3 % |
+| **glava + oči + kapci** | **195 px** | **392 px** | **0 %** | **0 %** |
+
+**Rezultat** (8 snimanja, mrtva zona 100 px, dwell 0,4 s, po točki kalibracije):
+
+| Raspored na svakom ekranu | Svježa kalibracija: točno / krivo / bez odluke | Stara kalibracija (drugo snimanje): točno / krivo / bez odluke |
+| --- | --- | --- |
+| 2 jedan pokraj drugog | 96 / 0 / 4 % | 85 / 10 / 5 % |
+| 2 jedan ispod drugog | 92 / 0 / 8 % | 76 / 9 / 15 % |
+| 3 stupca | 92 / 1 / 7 % | 71 / 14 / 15 % |
+| pola + 2 jedan ispod drugog | 93 / 0 / 7 % | 75 / 13 / 12 % |
+| 4 četvrtine | 87 / 0 / 13 % | 65 / 15 / 20 % |
+
+**Zaključci**
+- Sa svježom kalibracijom krivi fokus je gotovo nula. Okomiti rasporedi češće ne odluče (8–13 %), ali ne griješe.
+- **Najveći uzrok krivog fokusa je stara kalibracija** (9–15 % krivo), a ne model. Između dana se mijenja kako se sjedi, pa točka dobije stalni pomak. Brza rekalibracija u 5 točaka iz plana mogla bi ispraviti upravo taj pomak, pa je ona sljedeći najvažniji korak.
+- Mrtva zona od 100 px je dobar kompromis: s 0 px ima do 7 % krivih slika, a sa 150 px raste broj neodlučenih.
+- Ograničenje: mreža 5×3 ima samo tri reda (8 %, 50 %, 92 % visine), pa za rasporede jedan ispod drugog ostaju samo gornji i donji red. Teški slučaj, gledanje blizu granice, slabo je zastupljen. Mreža 5×5 dala bi i više točaka za učenje okomitog smjera i pošteniju provjeru.
+- Unutar jednog prozora (split view u Konsoli, VS Codeu) sustav vidi samo jedan prozor, pa OKOM dijelove ne razlikuje. Zapisano za kasnije.
+
+177 testova prolazi.
+
+### Brza rekalibracija u 5 točaka
+
+**Povod:** `eval.window_accuracy` je pokazao da krivi fokus dolazi uglavnom od **stare kalibracije**: 9–15 % krivo, a sa svježom 0 %. Između dana se mijenja kako se sjedi, pa model dobije stalni pomak.
+
+**Mjerenje prije gradnje** (8 snimanja, 42 para stara → nova; od novog snimanja 5 točaka po ekranu služi za ispravak, a preostalih 10 za test):
+
+| Način | Promašaj točke | 2 jedan pokraj drugog | 2 jedan ispod drugog | 4 četvrtine (točno / krivo) |
+| --- | --- | --- | --- | --- |
+| stara, bez ispravka | 384 px | 84 / 11 % | 79 / 9 % | 65 / 17 % |
+| pomak (prosječna razlika na 5 točaka) | 284 px | 94 / 1 % | 87 / 4 % | 80 / 3 % |
+| afino po osi (nagib + pomak) | 282 px | 94 / 1 % | 87 / 4 % | 80 / 3 % |
+| **ponovno učenje: stara + 5 novih točaka** | **218 px** | 92 / 2 % | 90 / 4 % | 81 / 3 % |
+| potpuno svježa (15 točaka) | 166 px | 96 / 0 % | 94 / 0 % | 89 / 0 % |
+
+**Odluka:** ponovno učenje na staroj i novoj snimci zajedno. Najbolje je po promašaju, a najjednostavnije, jer nema posebnog modela ispravka. Nove točke ponavljaju se toliko puta da zajedno teže koliko cijela stara snimka (`gaze/models.py: with_quick`). Uči se i ekran i točka, pa se ispravlja i prag za ekran.
+
+**Izvedba**
+- `python -m gaze.calibration --condition normal --quick` (u launcheru gumb **Quick calibrate**) pokazuje samo 4 kuta i sredinu na svakom ekranu, oko 16 s. Brojevi točaka ostaju isti kao u punoj mreži (`gaze/targets.py: quick_numbers`).
+- Brza snimka sprema se kao obična, s `"quick": true` i `"base": <ime pune kalibracije>` u `meta.json`. Nije kalibracija sama za sebe: `choose()` je nikad ne bira kao osnovnu, a uz osnovnu se koristi najnovija upotrebljiva brza snimka za nju (`quick_for`). Nova puna kalibracija tako sama "zaboravi" staru brzu.
+- Prije snimanja se provjerava da osnovna kalibracija postoji i da su ekrani isti. Inače program odbije i savjetuje punu kalibraciju.
+- Nakon snimanja ocjena kaže koliko je stara kalibracija promašivala na novim točkama ("off by about N px today; corrected"). Brza snimka je neupotrebljiva ako na nekom ekranu lice nije viđeno na barem 3 točke.
+- `gaze.main` sam pronađe brzu snimku za kalibraciju koju koristi (prekidač `calibration.use_quick`). Launcher pokazuje "corrected by a quick calibration …".
+- `eval.*` i provjera krivog ekrana gledaju samo pune kalibracije (`list_recordings(quick=False)`, `pick_prior`).
+
+**Provjereno:** testovi za odabir točaka, raspored, izbor kalibracije (brza nikad nije osnovna, nova puna je poništava), ponovno učenje (na sintetičkom korisniku koji danas sjedi 4° niže promašaj pada više od 40 %), ocjenu i popis snimanja. Launcher se pokreće s gumbom. S kamerom tek treba isprobati. 184 testa prolaze.
+
+**Proba uživo (Mateo, 1.12. navečer):**
+- Brza kalibracija `20261201-210308_normal` (179 slika, sve s licem) javila je da je današnja puna kalibracija promašivala za oko 244 px. `gaze.main` ju je pokupio ("correcting 20261201-191939_normal with the quick recalibration …").
+- Način rada po prozorima: 8 prebacivanja između Konsole i VS Codea, 15–85 ms nakon odluke.
+
+**Pronađena greška: isti prozor fokusiran dvaput** (VS Code u 21:04:14,6 pa opet u 21:04:15,4).
+- **Uzrok:** odmah nakon našeg prebacivanja popis prozora se ponovno čita, a KWin još neko vrijeme javlja stari aktivni prozor. Odluka je to shvatila kao da je korisnik sam vratio fokus, pa je nakon pauze (0,8 s) prebacila ponovno.
+- **Popravak:** nakon vlastitog prebacivanja popisu se ne vjeruje dok ne pokaže novi prozor kao aktivan, najdulje 1 s (`_SETTLE_S`).
+- **Test:** lažni backend koji promjenu fokusa pokaže tek nakon 0,9 s. Stari kod je prebacio 4 puta, novi jednom.
+
+### Kalibracija 5×5 umjesto 5×3
+
+**Snimanje:** `20261201-210611_grid5`, jedna puna kalibracija 5×5 (25 točaka po ekranu, 897 slika, sve s licem). Iz nje su uspoređena dva modela na **istim** testnim točkama, leave-one-point-out. Jedan se uči samo na redovima 8 %, 50 % i 92 % (kao 5×3), a drugi na svih 5 redova.
+
+| Model uči na | Promašaj točke | Redovi 29 % i 71 % (5×3 ih ne vidi) | Jedan ispod drugog | Pola + 2 | Četvrtine |
+| --- | --- | --- | --- | --- | --- |
+| 3 reda (5×3) | 176 px | 194 px | 92 % | 94 % | 91 % |
+| 5 redova (5×5) | 153 px | 152 px | 95 % | 97 % | 94 % |
+
+Krivih prozora nema ni u jednom slučaju. Okomita greška je gotovo ista (92 prema 88 px), a dobitak dolazi od više točaka za učenje općenito. To je **jedno snimanje iz jedne sesije**, pa je dokaz slabiji od mjerenja na 8 snimanja. Cijena je puna kalibracija od oko 56 s umjesto 36 s. Brza kalibracija ostaje 5 točaka po ekranu.
+
+185 testova prolazi.
+
+**Odluka (Mateo):** zadana mreža je sada **5×5** (`calibration.grid_rows: 5`). Puna kalibracija radi se rijetko, a za svaki dan postoji brza od 16 s, pa 20 s više jednom vrijedi 3 boda. 6×5 nije uzeto: šesti stupac pomaže samo vodoravno, gdje je točnost već 96–100 %, a nije ni izmjereno. Stare kalibracije 5×3 i dalje rade, a brza kalibracija ih ispravlja, jer kutovi i sredina leže na istim mjestima u obje mreže. Lažne kalibracije u testovima sad imaju vlastitu mrežu 5×3, neovisnu o zadanoj.
+
+### Pregled koda prije mergea (prebacivanje po prozorima i brza kalibracija)
+
+Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
+
+**1. Kapci nakon treptaja.** One Euro filter zaglađuje cijeli vektor značajki, pa i kapke, a oznaka treptaja dolazi iz sirovih značajki. Nekoliko slika nakon treptaja zato više nije označeno kao treptaj, a zaglađeni kapci još izgledaju zatvoreno. Model točke, koji treptaje nikad nije vidio, tada spušta točku prema dnu. Izmjereno na snimanjima uz zaglađivanje kao uživo: 0,1 % slika, do 100 ms nakon treptaja. **Popravak:** kapci ostaju sirovi (`gaze/main.py: smooth_features`), kao i u učenju.
+
+**2. Loša brza kalibracija ocijeni se kao dobra.** Ako korisnik na nekim od 5 točaka gleda krivo mjesto, snimka je "good" i tiho kvari kalibraciju. Izmjerene su dvije provjere na 42 para snimanja, uz umjetno pokvarenu brzu snimku (na dva kuta oči gledaju sredinu):
+- ostatak nakon ispravka (svaka brza točka predviđena iz osnove i ostale četiri): ispravne do 1222 px, pokvarene od 1147 px;
+- odstupanje točke od zajedničkog pomaka: ispravne do 1136 px, pokvarene 929–1000 px. Svaka granica odbacila bi 30–75 % ispravnih brzih kalibracija.
+
+**Zaključak:** s 5 točaka nije moguće pouzdano razlikovati "danas sjedim drugačije" od "gledao sam krivo mjesto", jer se kod promjene držanja mijenja i mjerilo, a ne samo pomak. Provjera se ne dodaje, a ograničenje se navodi u radu. Zaštite već postoje tijekom snimanja: točka čeka bez lica i kod krivog ekrana. Loša brza kalibracija lako se zamijeni novom (16 s) ili punom, a `calibration.use_quick: false` je potpuno isključuje.
+
+**Sitnice, sve popravljene**
+- Mrtva zona je provjeravala samo 4 smjera na punoj udaljenosti. Promašivala je kut prozora po dijagonali i prozor uži od mrtve zone. Sad provjerava 8 smjerova na pola i na punoj udaljenosti.
+- Dwell je ubrajao vrijeme provedeno na granici ili desktopu: dvije slike na prozoru B, pa 0,4 s na granici, pa jedna slika na B prebacivale su fokus. Sad se dwell za to vrijeme pauzira.
+- Kad backend ne odgovara, popis prozora se ponovno čita tek nakon `refresh_s`, a greška se zapisuje jednom u 10 s, ne 30 puta u sekundi.
+- Tipfeler u `app/config.yaml` više ne ruši launcher prije otvaranja. Greška se zapiše, a javi je `app.main` na Startu.
+- Launcher više ne kaže "corrected by a quick calibration" kad je `use_quick: false`.
+- Kad za uvjet postoji samo brza snimka (osnova obrisana), poruka je sad "nema kalibracije", a ne "sve su neupotrebljive".
+- Težina brze snimke računa se po ekranu, kao što je i izmjerena.
+- Vrijeme čekanja nakon vlastitog prebacivanja je u configu (`target.settle_s`).
+
+191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.

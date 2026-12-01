@@ -22,6 +22,7 @@ class DwellDecider:
     _since: float = 0.0
     _last_usable: float | None = None
     _last_switch: float | None = None
+    _paused_at: float | None = None  # first None sample of the current run of them
 
     def set_current(self, target: Hashable | None) -> bool:
         """Focus moved to `target` outside of this decider (click, Alt+Tab, our own switch).
@@ -53,10 +54,17 @@ class DwellDecider:
 
         Returns the target exactly when focus should move there. A None target is
         skipped like a blink: it neither advances nor resets the dwell, so looking
-        across a border does not restart it.
+        across a border does not restart it. The dwell is paused meanwhile: only
+        time spent on the candidate itself counts.
         """
         if target is None:
+            if self._candidate is not None and self._paused_at is None:
+                self._paused_at = t
             return None
+        if self._paused_at is not None:
+            if target == self._candidate:
+                self._since += t - self._paused_at  # the paused stretch does not count
+            self._paused_at = None
         if self._last_usable is not None and t - self._last_usable > self.cfg.max_gap_s:
             self._candidate = None
         self._last_usable = t

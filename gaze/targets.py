@@ -7,7 +7,7 @@ afterwards by its capture timestamp (not by when it was processed).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -33,8 +33,9 @@ class Target:
     start: float  # dot appears
     record_from: float  # eyes have settled, samples from here count
     end: float
-    number: int  # 1-based position within this screen's points
-    total: int
+    number: int  # 1-based position in the full grid (the same point in every recording)
+    total: int  # points shown on this screen
+    shown: int  # 1-based count among the points shown ("Point 3/5"); = number for a full grid
 
 
 Step = Countdown | Target
@@ -56,16 +57,40 @@ def grid_points(cols: int, rows: int, margin: float) -> list[tuple[float, float]
     return points
 
 
-def build_timeline(screens: Iterable[int], cfg: CalibrationConfig, start: float) -> list[Step]:
-    points = grid_points(cfg.grid_cols, cfg.grid_rows, cfg.margin)
+def quick_numbers(cols: int, rows: int) -> list[int]:
+    """Grid numbers of the four corners and the centre, in grid order (quick calibration).
+
+    They span the whole screen, so a quick recording corrects both offset and
+    scale of an older calibration with a fifth of the points."""
+    points = grid_points(cols, rows, margin=0.0)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    corners = [(x, y) for x in (min(xs), max(xs)) for y in (min(ys), max(ys))]
+    numbers = {points.index(c) + 1 for c in corners}
+
+    def from_centre(i: int) -> float:
+        return (points[i][0] - 0.5) ** 2 + (points[i][1] - 0.5) ** 2
+
+    numbers.add(min(range(len(points)), key=from_centre) + 1)
+    return sorted(numbers)
+
+
+def build_timeline(
+    screens: Iterable[int],
+    cfg: CalibrationConfig,
+    start: float,
+    only: Collection[int] | None = None,
+) -> list[Step]:
+    """Countdown, then the grid points on each screen; `only`: just these grid numbers."""
+    grid = list(enumerate(grid_points(cfg.grid_cols, cfg.grid_rows, cfg.margin), start=1))
+    chosen = [(n, p) for n, p in grid if only is None or n in only]
     steps: list[Step] = []
     t = start
     for screen in screens:
-        steps.append(Countdown(screen, t, t + cfg.countdown_s, *points[0]))
+        steps.append(Countdown(screen, t, t + cfg.countdown_s, *chosen[0][1]))
         t += cfg.countdown_s
-        for i, (x, y) in enumerate(points, start=1):
+        for shown, (number, (x, y)) in enumerate(chosen, start=1):
             end = t + cfg.settle_s + cfg.record_s
-            steps.append(Target(screen, x, y, t, t + cfg.settle_s, end, i, len(points)))
+            steps.append(Target(screen, x, y, t, t + cfg.settle_s, end, number, len(chosen), shown))
             t = end
     return steps
 

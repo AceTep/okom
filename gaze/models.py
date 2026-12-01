@@ -25,12 +25,16 @@ HEAD = ("pitch", "yaw", "roll")
 EYES = ("iris_h_right", "iris_v_right", "iris_h_left", "iris_v_left")
 # Where the head is, not where it points: depends on how the user sits.
 POSTURE = ("head_x", "head_y", "head_z", "eye_distance_px")
+# How far the eyelids are closed (blink blendshapes below the blink threshold):
+# they drop when looking down, which helps the vertical part of the gaze point.
+LIDS = ("blink_right", "blink_left")
 
 FEATURE_SETS: dict[str, tuple[str, ...]] = {
     "head": HEAD,
     "eyes": EYES,
     "head+eyes": HEAD + EYES,
     "head+eyes+posture": HEAD + EYES + POSTURE,
+    "head+eyes+lids": HEAD + EYES + LIDS,
 }
 
 
@@ -102,6 +106,7 @@ class Dataset:
     group: np.ndarray  # (N,) one id per (recording, screen, point): the unit held out
     row: np.ndarray  # (N,) row of the point within its screen, 0 = top
     target: np.ndarray  # (N, 2) the point's x, y within its screen, 0..1
+    t: np.ndarray  # (N,) capture time, for replaying samples in order
     names: tuple[str, ...]
     skipped_no_face: int
     skipped_blink: int
@@ -111,7 +116,7 @@ def build_dataset(
     recordings: Sequence[Recording], names: Sequence[str], blink_threshold: float
 ) -> Dataset:
     cols = [FEATURE_NAMES.index(n) for n in names]
-    xs, screens, groups, rows, targets = [], [], [], [], []
+    xs, screens, groups, rows, targets, times = [], [], [], [], [], []
     no_face = blink = 0
     for r_i, rec in enumerate(recordings):
         y_rounded = np.round(rec.y.astype(np.float64), 4)
@@ -128,16 +133,67 @@ def build_dataset(
             groups.append(r_i * 10_000 + int(rec.screen[i]) * 100 + int(rec.point[i]))
             rows.append(int(row_of_sample[i]))
             targets.append((float(rec.x[i]), float(rec.y[i])))
+            times.append(float(rec.t[i]))
     return Dataset(
         x=np.array(xs).reshape(-1, len(cols)),
         screen=np.array(screens),
         group=np.array(groups),
         row=np.array(rows),
         target=np.array(targets, dtype=np.float64).reshape(-1, 2),
+        t=np.array(times, dtype=np.float64),
         names=tuple(names),
         skipped_no_face=no_face,
         skipped_blink=blink,
     )
+
+
+def with_quick(base: Dataset, quick: Dataset) -> Dataset:
+    """base plus a quick recording's samples, repeated so both weigh the same in training.
+
+    Weighed per screen, because the point models are trained per screen: a quick
+    run that lost frames on one screen must not count less there and more on the
+    other. The quick samples show how the user sits today, the base covers the
+    whole screen; measured on old/new recording pairs, this cut the share of
+    wrong windows of an old calibration from 9-17 % to 2-4 % (docs/dnevnik.md)."""
+    parts = [base]
+    for s in np.unique(quick.screen):
+        on = quick.screen == s
+        k = max(1, round(int(np.sum(base.screen == s)) / int(on.sum())))
+        parts += [_take(quick, on, group_offset=1_000_000)] * k  # never a base point's unit
+    return Dataset(
+        x=np.concatenate([d.x for d in parts]),
+        screen=np.concatenate([d.screen for d in parts]),
+        group=np.concatenate([d.group for d in parts]),
+        row=np.concatenate([d.row for d in parts]),
+        target=np.concatenate([d.target for d in parts]),
+        t=np.concatenate([d.t for d in parts]),
+        names=base.names,
+        skipped_no_face=base.skipped_no_face + quick.skipped_no_face,
+        skipped_blink=base.skipped_blink + quick.skipped_blink,
+    )
+
+
+def _take(d: Dataset, mask: np.ndarray, group_offset: int = 0) -> Dataset:
+    return Dataset(
+        x=d.x[mask],
+        screen=d.screen[mask],
+        group=d.group[mask] + group_offset,
+        row=d.row[mask],
+        target=d.target[mask],
+        t=d.t[mask],
+        names=d.names,
+        skipped_no_face=0,
+        skipped_blink=0,
+    )
+
+
+def training_data(
+    recording: Recording, quick: Recording | None, names: Sequence[str], blink_threshold: float
+) -> Dataset:
+    data = build_dataset([recording], names, blink_threshold)
+    if quick is not None:
+        data = with_quick(data, build_dataset([quick], names, blink_threshold))
+    return data
 
 
 def coverage_problem(data: Dataset, min_points: int = 2) -> str | None:
@@ -211,6 +267,7 @@ def train_predictor(
     blink_threshold: float,
     softness: float,
     threshold_setting: str = "auto",
+    quick: Recording | None = None,
 ) -> tuple[ScreenPredictor, Dataset]:
     if kind == "threshold":
         names: tuple[str, ...] = (threshold_feature(threshold_setting, recording.meta["screens"]),)
@@ -224,7 +281,7 @@ def train_predictor(
         model = make_logreg()
     else:
         raise ValueError(f"unknown model kind {kind!r}, choose threshold or logreg")
-    data = build_dataset([recording], names, blink_threshold)
+    data = training_data(recording, quick, names, blink_threshold)
     problem = coverage_problem(data)
     if problem:
         raise ValueError(f"{recording.path.name}: {problem}")
@@ -347,12 +404,16 @@ class PointPredictor:
 
 
 def train_point_predictor(
-    recording: Recording, feature_set: str, blink_threshold: float, alpha: float
+    recording: Recording,
+    feature_set: str,
+    blink_threshold: float,
+    alpha: float,
+    quick: Recording | None = None,
 ) -> PointPredictor:
     if feature_set not in FEATURE_SETS:
         raise ValueError(f"unknown feature set {feature_set!r}, choose from {list(FEATURE_SETS)}")
     names = FEATURE_SETS[feature_set]
-    data = build_dataset([recording], names, blink_threshold)
+    data = training_data(recording, quick, names, blink_threshold)
     models = {}
     for s in np.unique(data.screen):
         on = data.screen == s

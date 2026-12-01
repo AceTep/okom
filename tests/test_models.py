@@ -1,5 +1,7 @@
 """Calibration save/load and the screen models, on synthetic faces."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -27,12 +29,15 @@ def fake_session(
     yaw_by_screen=(0.0, 0.0),
     screens=STACKED,
     yaw_per_x=0.0,
+    only=None,
 ) -> SessionResult:
-    """Two screens, 5x3 points, 30 Hz; pitch (and yaw) depend on the screen, pitch on the row.
+    """Two screens, 5x3 points (whatever the configured grid), 30 Hz; pitch (and yaw) depend
+    on the screen, pitch on the row.
 
     yaw_per_x > 0 also turns the head with the point's column (for the point model)."""
     cfg = load_config()
-    timeline = build_timeline([0, 1], cfg.calibration, start=1000.0)
+    grid = dataclasses.replace(cfg.calibration, grid_cols=5, grid_rows=3)  # not the default
+    timeline = build_timeline([0, 1], grid, start=1000.0, only=only)
     rng = np.random.default_rng(seed)
     samples = []
     t = 1000.0
@@ -252,3 +257,71 @@ def test_point_model_rejects_unknown_feature_set(tmp_path) -> None:
     rec = load(save(fake_session(), load_config(), "pt", out_dir=tmp_path))
     with pytest.raises(ValueError, match="feature set"):
         train_point_predictor(rec, "nose", 0.5, alpha=1.0)
+
+
+QUICK = [1, 5, 8, 11, 15]
+
+
+def test_quick_recalibration_corrects_a_shifted_posture(tmp_path) -> None:
+    """The user sits differently today: every head angle is 4 degrees lower."""
+    from gaze.models import HEAD, build_dataset, point_error_px, train_point_predictor, with_quick
+
+    cfg = load_config()
+    base = load(save(fake_session(yaw_per_x=-30.0), cfg, "base", out_dir=tmp_path))
+    today = (-24.0, -9.0)
+    quick = load(
+        save(fake_session(today, yaw_per_x=-30.0, only=QUICK, seed=1), cfg, "q", out_dir=tmp_path)
+    )
+    test = load(save(fake_session(today, yaw_per_x=-30.0, seed=2), cfg, "t", out_dir=tmp_path))
+
+    a = build_dataset([base], ("pitch", "yaw"), 0.5)
+    b = build_dataset([quick], ("pitch", "yaw"), 0.5)
+    both = with_quick(a, b)
+    for s in (0, 1):  # per screen, the quick samples weigh about as much as the base ones
+        n_base, n_quick = np.sum(a.screen == s), np.sum(both.screen == s) - np.sum(a.screen == s)
+        assert abs(n_quick - n_base) <= np.sum(b.screen == s) / 2
+    assert not set(both.group[len(a.screen) :]) & set(a.group)  # quick points are their own units
+    lopsided = with_quick(a, _drop(b, (b.screen == 1) & (b.group % 100 != 8)))  # screen 1: 1 point
+    for s in (0, 1):
+        n_base = np.sum(a.screen == s)
+        n_quick = np.sum(lopsided.screen == s) - n_base
+        assert abs(n_quick - n_base) <= np.sum(b.screen == s) / 2
+
+    data = build_dataset([test], HEAD, 0.5)
+    sizes = np.tile([1920.0, 1080.0], (len(data.screen), 1))
+
+    def error(point) -> float:
+        pred = np.empty_like(data.target)
+        for s, model in point.models.items():
+            on = data.screen == s
+            pred[on] = model.predict(data.x[on])
+        return float(np.median(point_error_px(pred, data.target, sizes)))
+
+    old = train_point_predictor(base, "head", 0.5, alpha=1.0)
+    corrected = train_point_predictor(base, "head", 0.5, alpha=1.0, quick=quick)
+    assert error(corrected) < 0.6 * error(old)
+
+
+def test_quick_quality_and_listing(tmp_path) -> None:
+    from gaze.calibration import list_recordings, record_quick_quality
+
+    cfg = load_config()
+    base = save(fake_session(yaw_per_x=-30.0), cfg, "normal", out_dir=tmp_path)
+    session = fake_session((-24.0, -9.0), yaw_per_x=-30.0, only=QUICK, seed=1)
+    extra = {"quick": True, "base": base.name}
+    quick = save(session, cfg, "normalq", out_dir=tmp_path, extra_meta=extra)
+    q = record_quick_quality(quick, base, cfg)
+    assert q.verdict == "good" and "off by about" in q.message
+    assert load(quick).meta["quality"]["verdict"] == "good"
+    assert list_recordings(tmp_path) == [base]  # evaluation tools see full recordings only
+    assert sorted(list_recordings(tmp_path, quick=True)) == sorted([base, quick])
+
+    blind = drop_faces(fake_session(only=QUICK, seed=3), screen=1)
+    lost = save(blind, cfg, "normalq2", out_dir=tmp_path, extra_meta=extra)
+    assert record_quick_quality(lost, base, cfg).verdict == "unusable"
+
+
+def _drop(d, mask):
+    from gaze.models import _take
+
+    return _take(d, ~mask)

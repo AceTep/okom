@@ -22,7 +22,7 @@ features:
 
 calibration:
   grid_cols: 5        # points per screen: grid_cols x grid_rows
-  grid_rows: 3
+  grid_rows: 5        # 5 rows: 153 px instead of 176 px with 3 rows (docs/dnevnik.md); ~56 s
   margin: 0.08        # outer points' distance from the screen edge, fraction of the screen
   countdown_s: 3.0    # before each screen
   settle_s: 0.4       # after the dot moves; eyes need time to get there, not recorded
@@ -34,6 +34,8 @@ calibration:
   wrong_screen_after_s: 0.7 # looking elsewhere this long counts (a short glance does not)
   wrong_screen_conf: 0.9    # only confident predictions count, so the border area never alarms
   max_pause_s: 30.0         # a pause longer than this (user left) aborts the calibration
+  use_quick: true           # train on the newest quick recalibration (--quick) together with
+                            # its full calibration; false = the full calibration alone
 
 udp:
   host: 127.0.0.1
@@ -44,13 +46,14 @@ model:
   kind: threshold     # threshold (one threshold on one head angle) | logreg
   threshold_feature: auto  # threshold only: pitch (screens above each other) | yaw (side by side)
                            # | auto (decided from the screen layout in the recording)
-  feature_set: head   # logreg only: head | eyes | head+eyes | head+eyes+posture
+  feature_set: head   # logreg only: head | eyes | head+eyes | head+eyes+posture | head+eyes+lids
   softness_deg: 2.0   # threshold only: confidence = sigmoid(distance from threshold / softness)
   unsure_below: 0.55  # send screen = null when the confidence is lower
 
 point:
   enabled: true           # estimate where on the screen the user looks; off = x, y at the centre
-  feature_set: head+eyes  # head | eyes | head+eyes | head+eyes+posture (one ridge per screen)
+  feature_set: head+eyes+lids  # head | eyes | head+eyes | head+eyes+posture | head+eyes+lids
+                               # (one ridge per screen; lids: see docs/dnevnik.md)
   ridge_alpha: 1.0        # regularisation; larger = smoother but pulled towards the centre
 
 monitor:                  # gaze.monitor, the gaze dot

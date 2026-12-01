@@ -9,6 +9,11 @@ weak one is used, flagged as such. Unusable recordings are never used. Older
 recordings are not preferred just for a higher score: scores of different
 recordings are not comparable (each rates itself), and the newest best
 reflects the current light and posture.
+
+Quick recordings (gaze.calibration --quick: five points per screen) are
+never a calibration on their own. They belong to the full recording they
+were made for (meta "base"), and the newest usable one is trained on
+together with it, to correct for how the user sits today.
 """
 
 from __future__ import annotations
@@ -33,12 +38,22 @@ class RecordingInfo:
     def usable(self) -> bool:
         return self.verdict != "unusable"
 
+    @property
+    def quick(self) -> bool:
+        return bool(self.meta.get("quick"))
+
+    @property
+    def base(self) -> str | None:
+        """Directory name of the full recording a quick recording corrects."""
+        return self.meta.get("base")
+
 
 @dataclass(frozen=True, slots=True)
 class Choice:
     recording: RecordingInfo
     weak: bool  # only weak recordings exist for this condition
     skipped: list[RecordingInfo]  # newer recordings passed over (weak or unusable)
+    quick: RecordingInfo | None = None  # newest usable quick recording for it, if any
 
 
 def read_recordings(data_dir: Path = CALIBRATION_DIR) -> list[RecordingInfo]:
@@ -66,17 +81,25 @@ def read_recordings(data_dir: Path = CALIBRATION_DIR) -> list[RecordingInfo]:
 
 def choose(recordings: list[RecordingInfo], condition: str | None = None) -> Choice | None:
     """The recording to use for a condition (None: any), or None if nothing usable."""
-    newest_first = [r for r in reversed(recordings) if condition in (None, r.condition)]
+    newest_first = [
+        r for r in reversed(recordings) if condition in (None, r.condition) and not r.quick
+    ]
     skipped = []
     for r in newest_first:
         if r.verdict in ("good", None):
-            return Choice(r, weak=False, skipped=skipped)
+            return Choice(r, weak=False, skipped=skipped, quick=quick_for(recordings, r))
         skipped.append(r)
     weak = next((r for r in newest_first if r.verdict == "weak"), None)
     if weak is None:
         return None
     newer = [r for r in skipped if r.started > weak.started]
-    return Choice(weak, weak=True, skipped=newer)
+    return Choice(weak, weak=True, skipped=newer, quick=quick_for(recordings, weak))
+
+
+def quick_for(recordings: list[RecordingInfo], base: RecordingInfo) -> RecordingInfo | None:
+    """The newest usable quick recording made for `base`, or None."""
+    mine = [r for r in recordings if r.quick and r.base == base.path.name and r.usable]
+    return max(mine, key=lambda r: r.started, default=None)
 
 
 def pick_prior(
@@ -87,6 +110,10 @@ def pick_prior(
     Unlike choose(), never falls back to weak or unrated recordings: their
     mistakes would look like the user's.
     """
-    good = [r for r in reversed(recordings) if r.verdict == "good" and r.screens == screens]
+    good = [
+        r
+        for r in reversed(recordings)
+        if r.verdict == "good" and r.screens == screens and not r.quick
+    ]
     same = [r for r in good if r.condition == condition]
     return (same or good or [None])[0]

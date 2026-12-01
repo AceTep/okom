@@ -58,12 +58,13 @@ Okruženje mora biti aktivno (`source .venv/bin/activate`) u svakom terminalu.
 python -m okom
 ```
 
-Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Start / Stop** i **Hide to tray**. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
+Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Quick calibrate**, **Start / Stop** i **Hide to tray**. **Quick calibrate** (5 točaka po ekranu, ~16 s) ispravlja postojeću kalibraciju za to kako danas sjediš; bez nje stara kalibracija daje 9–15 % krivih prozora, s njom 2–4 %. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
 
 **Prebacivanje ekrana pogledom iz terminala**: prvo jednom kalibracija, zatim dva terminala:
 
 ```bash
 python -m gaze.calibration --condition normal   # jednom: prati točku po oba ekrana
+python -m gaze.calibration --condition normal --quick  # na početku dana: 5 točaka, ~16 s
 python -m app.main                              # terminal 1: aplikacija
 python -m gaze.main --condition normal          # terminal 2: kamera
 ```
@@ -88,6 +89,7 @@ Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na
 ```bash
 python -m eval.screen_accuracy        # ekran: točnost na svim snimanjima iz data/calibration/
 python -m eval.point_accuracy         # točka: promašaj u pikselima, i između snimanja
+python -m eval.window_accuracy        # prozori: koliko često fokus ode u pravi prozor, po rasporedu
 ```
 
 **Provjere:**

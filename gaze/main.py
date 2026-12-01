@@ -18,13 +18,15 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 from gaze.calibration import Recording, load
 from gaze.camera import Camera
 from gaze.config import GazeConfig, load_config
-from gaze.features import extract, is_blinking, primary_face
+from gaze.features import FEATURE_NAMES, extract, is_blinking, primary_face
 from gaze.landmarks import LandmarkDetector
 from gaze.models import PointPredictor, ScreenPredictor, train_point_predictor, train_predictor
-from gaze.selection import choose, read_recordings
+from gaze.selection import choose, quick_for, read_recordings
 from gaze.sender import GazeSender
 from gaze.smoothing import OneEuroFilter
 from shared.logs import setup_logging
@@ -34,6 +36,18 @@ from shared.signals import sigterm_as_keyboard_interrupt
 log = logging.getLogger("gaze.main")
 
 _STATUS_EVERY_S = 2.0
+_LIDS = [FEATURE_NAMES.index(n) for n in ("blink_right", "blink_left")]
+
+
+def smooth_features(smooth: OneEuroFilter, t: float, raw: np.ndarray) -> np.ndarray:
+    """Smoothed feature vector, except the eyelids, which stay raw.
+
+    Smoothed lids stay "closed" for ~100 ms after a blink while the frame is no
+    longer flagged as one, and the point model (trained on raw lids, blinks left
+    out) then jumps towards the bottom of the screen."""
+    out = smooth(t, raw)
+    out[_LIDS] = raw[_LIDS]
+    return out
 
 
 def build_message(
@@ -73,7 +87,7 @@ def _choose(condition: str | None) -> Path:
     choice = choose(recordings, condition)
     which = f"with condition {condition!r} " if condition else ""
     if choice is None:
-        if any(condition in (None, r.condition) for r in recordings):
+        if any(condition in (None, r.condition) and not r.quick for r in recordings):
             raise SystemExit(f"every calibration {which}is unusable, calibrate again")
         raise SystemExit(
             f"no calibration {which}yet, record one: "
@@ -87,7 +101,22 @@ def _choose(condition: str | None) -> Path:
     return choice.recording.path
 
 
-def make_predictor(cfg: GazeConfig, rec: Recording) -> ScreenPredictor:
+def find_quick(cfg: GazeConfig, base: Path) -> Recording | None:
+    """The newest quick recalibration made for this calibration, if any and if enabled."""
+    if not cfg.calibration.use_quick:
+        return None
+    recordings = read_recordings()
+    info = next((r for r in recordings if r.path.resolve() == base.resolve()), None)
+    quick = quick_for(recordings, info) if info is not None else None
+    if quick is None:
+        return None
+    log.info("correcting %s with the quick recalibration %s", base.name, quick.path.name)
+    return load(quick.path)
+
+
+def make_predictor(
+    cfg: GazeConfig, rec: Recording, quick: Recording | None = None
+) -> ScreenPredictor:
     m = cfg.model
     try:
         predictor, data = train_predictor(
@@ -97,6 +126,7 @@ def make_predictor(cfg: GazeConfig, rec: Recording) -> ScreenPredictor:
             cfg.features.blink_threshold,
             m.softness_deg,
             m.threshold_feature,
+            quick,
         )
     except ValueError as exc:
         raise SystemExit(f"cannot use calibration {exc}; calibrate again") from None
@@ -113,14 +143,16 @@ def make_predictor(cfg: GazeConfig, rec: Recording) -> ScreenPredictor:
     return predictor
 
 
-def make_point_predictor(cfg: GazeConfig, rec: Recording) -> PointPredictor | None:
+def make_point_predictor(
+    cfg: GazeConfig, rec: Recording, quick: Recording | None = None
+) -> PointPredictor | None:
     p = cfg.point
     if not p.enabled:
         log.info("point model off: x, y sent as the screen centre")
         return None
     try:
         point = train_point_predictor(
-            rec, p.feature_set, cfg.features.blink_threshold, p.ridge_alpha
+            rec, p.feature_set, cfg.features.blink_threshold, p.ridge_alpha, quick
         )
     except ValueError as exc:
         raise SystemExit(f"config error in point: {exc}") from None
@@ -158,7 +190,7 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
                     blink = is_blinking(f, cfg.features.blink_threshold)
                     vector = f.vector()
                     if smooth is not None:
-                        vector = smooth(frame.t, vector)
+                        vector = smooth_features(smooth, frame.t, vector)
                 elif smooth is not None:
                     smooth.reset()
                 msg = build_message(
@@ -192,8 +224,9 @@ def main() -> None:
     args = parser.parse_args()
     sigterm_as_keyboard_interrupt()  # Stop in the launcher must restore the camera too
     cfg = load_config()
-    rec = load(args.recording or _choose(args.condition))
-    run(cfg, make_predictor(cfg, rec), make_point_predictor(cfg, rec))
+    path = args.recording or _choose(args.condition)
+    rec, quick = load(path), find_quick(cfg, path)
+    run(cfg, make_predictor(cfg, rec, quick), make_point_predictor(cfg, rec, quick))
 
 
 if __name__ == "__main__":

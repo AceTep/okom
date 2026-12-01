@@ -32,6 +32,7 @@ class TargetConfig:
     mode: str
     dead_zone_px: float
     refresh_s: float
+    settle_s: float
 
     def __post_init__(self) -> None:  # fail at start-up, not at the first gaze sample
         if self.mode not in TARGET_MODES:

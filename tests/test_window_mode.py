@@ -56,14 +56,18 @@ def test_empty_desktop_and_unknown_screen() -> None:
 def test_border_crossing_does_not_restart_the_dwell() -> None:
     d = DwellDecider(DecisionConfig(dwell_s=0.4, cooldown_s=0.8, min_conf=0.6, max_gap_s=0.5))
     d.current = "left"
-    assert d.feed(0.0, "right") is None
-    assert d.feed(0.2, None) is None  # in the dead zone: skipped, dwell keeps running
-    assert d.feed(0.41, "right") == "right"
+    frames = [(i / 30, "right") for i in range(6)]  # 0.2 s on "right"
+    frames += [(i / 30, None) for i in range(6, 9)]  # 0.1 s on the border
+    frames += [(i / 30, "right") for i in range(9, 30)]
+    switched = next(t for t, target in frames if d.feed(t, target) is not None)
+    # 0.4 s on "right" in total: the time before the border counts (no restart, which
+    # would switch at ~0.7 s), the time on it does not (it would switch at ~0.4 s)
+    assert 0.49 < switched < 0.56
 
 
 def test_bad_mode_fails_at_load() -> None:
     with pytest.raises(ValueError, match="target.mode"):
-        TargetConfig(mode="windows", dead_zone_px=100, refresh_s=0.5)
+        TargetConfig(mode="windows", dead_zone_px=100, refresh_s=0.5, settle_s=1.0)
 
 
 class FakeBackend(FocusBackend):
@@ -125,7 +129,89 @@ def test_window_mode_loop_focuses_the_window_looked_at() -> None:
         + look(2.9, 1.0, 1, 1450, 500)  # then the small window on the laptop
     )
     decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
-    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0)
+    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
     with pytest.raises(KeyboardInterrupt):
         run_window_mode(backend, Script(messages), None, decider, cfg)
     assert backend.focused == ["right", "small"]
+
+
+def test_far_edge_of_the_screen_still_has_a_window() -> None:
+    # gaze.main clips a look past the edge to exactly 1.0
+    assert window_under_gaze(SCREENS, WINDOWS, 0, 1.0, 0.5, DEAD).id == "right"
+    assert window_under_gaze(SCREENS, WINDOWS, 1, 0.2, 1.0, DEAD).id == "big"
+
+
+class LaggingBackend(FakeBackend):
+    """Like KWin: a focus change shows up in the window list only a few reads later."""
+
+    def __init__(self, windows: list[Window], lag_reads: int) -> None:
+        super().__init__(windows)
+        self.lag_reads = lag_reads
+        self._pending: tuple[str, int] | None = None
+
+    def list_windows(self) -> list[Window]:
+        if self._pending is not None:
+            wid, left = self._pending
+            if left == 0:
+                super().focus(wid)
+                self.focused.pop()  # applying it is not a new request
+                self._pending = None
+            else:
+                self._pending = (wid, left - 1)
+        return super().list_windows()
+
+    def focus(self, window_id: str) -> bool:
+        self.focused.append(window_id)
+        self._pending = (window_id, self.lag_reads)
+        return True
+
+
+def test_late_focus_report_does_not_cause_a_second_switch() -> None:
+    from app.main import run_window_mode
+
+    backend = LaggingBackend(WINDOWS, lag_reads=27)  # 0.9 s: longer than the cooldown
+    decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
+    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
+    with pytest.raises(KeyboardInterrupt):
+        run_window_mode(backend, Script(look(0.0, 3.0, 0, 1500, 500)), None, decider, cfg)
+    assert backend.focused == ["right"]  # once, although the list showed "left" for a while
+
+
+def test_dead_zone_sees_diagonal_corners_and_narrow_windows() -> None:
+    big = Window("big", "big", Rect(0, 0, 1920, 1080), "HDMI-A-1", 1, False)
+    corner = Window("corner", "c", Rect(560, 560, 400, 300), "HDMI-A-1", 2, False)
+    narrow = Window("narrow", "n", Rect(1530, 100, 60, 800), "HDMI-A-1", 2, False)
+    windows = [big, corner, narrow]
+    assert under(0, 500, 500, windows) is None  # corner ~85 px away on the diagonal
+    assert under(0, 1500, 500, windows) is None  # 60 px wide window between the far probes
+    assert under(0, 300, 300, windows) == "big"
+
+
+def test_time_on_a_border_does_not_count_towards_the_dwell() -> None:
+    d = DwellDecider(DecisionConfig(dwell_s=0.4, cooldown_s=0.8, min_conf=0.6, max_gap_s=0.5))
+    d.current = "left"
+    assert d.feed(0.0, "right") is None
+    for i in range(1, 15):  # 0.03 .. 0.45 s in the dead zone
+        assert d.feed(i / 30, None) is None
+    assert d.feed(0.46, "right") is None  # only ~2 frames on "right" so far
+    t = 0.46
+    while (chosen := d.feed(t, "right")) is None:
+        t += 1 / 30
+    assert chosen == "right" and t > 0.8  # a full 0.4 s on "right" itself
+
+
+def test_failing_backend_is_logged_once_not_per_sample(caplog) -> None:
+    from app.main import run_window_mode
+
+    class Broken(FakeBackend):
+        def list_windows(self) -> list[Window]:
+            self.snapshots += 1
+            raise RuntimeError("KWin does not answer")
+
+    backend = Broken(WINDOWS)
+    decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
+    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
+    with pytest.raises(KeyboardInterrupt):
+        run_window_mode(backend, Script(look(0.0, 2.0, 0, 1500, 500)), None, decider, cfg)
+    failures = [r for r in caplog.records if "window list failed" in r.getMessage()]
+    assert len(failures) == 1 and backend.focused == []

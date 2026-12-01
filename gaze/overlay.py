@@ -175,7 +175,7 @@ class ScreenWindow(QWidget):
             return
 
         assert isinstance(step, Target)
-        self._text(p, info, f"Point {step.number}/{step.total}", 20, DIM_TEXT, top_centre)
+        self._text(p, info, f"Point {step.shown}/{step.total}", 20, DIM_TEXT, top_centre)
         if self.now < step.record_from:  # eyes are moving there: shrinking ring
             k = (self.now - step.start) / max(step.record_from - step.start, 1e-6)
             self._dot(p, step.x, step.y, RING_START_PX + (DOT_PX - RING_START_PX) * k, solid=False)

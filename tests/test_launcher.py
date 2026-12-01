@@ -122,3 +122,30 @@ def test_gaze_dot_command_only_when_asked() -> None:
 def test_mode_is_passed_to_the_app() -> None:
     app, _ = start_commands(Path("/d/x"), share_camera=False, mode="window")
     assert app.args == ["-m", "app.main", "--mode", "window"]
+
+
+def test_quick_calibrate_command() -> None:
+    cmd = calibrate_command("normal", share_camera=False, quick=True)
+    assert cmd.args == ["-m", "gaze.calibration", "--condition", "normal", "--quick"]
+
+
+def test_quick_only_condition_counts_as_no_calibration(tmp_path) -> None:
+    write_recording(tmp_path, "20261110-200000_normal", "2026-11-10T20:00:00", "normal", 150)
+    meta_path = tmp_path / "20261110-200000_normal" / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta.update(quick=True, base="20261101-100000_normal")  # its base was deleted
+    meta_path.write_text(json.dumps(meta))
+    assert any_calibration("normal", tmp_path) is False
+    assert chosen_calibration("normal", tmp_path) is None
+
+
+def test_quick_note_follows_use_quick(tmp_path) -> None:
+    base, quick = "20261110-200000_normal", "20261110-210000_normal"
+    write_recording(tmp_path, base, "2026-11-10T20:00:00", "normal", verdict="good")
+    write_recording(tmp_path, quick, "2026-11-10T21:00:00", "normal", 150, "good")
+    meta_path = tmp_path / quick / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta.update(quick=True, base=base)
+    meta_path.write_text(json.dumps(meta))
+    assert chosen_calibration("normal", tmp_path, use_quick=True).quick_started is not None
+    assert chosen_calibration("normal", tmp_path, use_quick=False).quick_started is None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from app.backends.base import Screen, Window
 
 
@@ -39,9 +41,12 @@ def focus_target(screens: list[Screen], windows: list[Window], screen_index: int
 
 
 def gaze_pixel(screen: Screen, x: float, y: float) -> tuple[float, float]:
-    """Global logical pixel of a point given as 0..1 within the screen."""
+    """Global logical pixel of a point given as 0..1 within the screen.
+
+    1.0 is the far edge, which belongs to the screen: it maps to its last pixel,
+    not to the first pixel past it (gaze.main clips looks beyond the edge to 1.0)."""
     r = screen.rect
-    return r.x + x * r.w, r.y + y * r.h
+    return min(r.x + x * r.w, r.x + r.w - 1), min(r.y + y * r.h, r.y + r.h - 1)
 
 
 def topmost_at(windows: list[Window], px: float, py: float) -> Window | None:
@@ -61,11 +66,13 @@ def window_under_gaze(
     """The window under the gaze point, or None when there is no clear answer.
 
     None when no window is there (empty desktop) or when the point is within
-    dead_zone_px of a border between two things: the same point moved by
-    dead_zone_px in any direction would land somewhere else. Gaze is only
-    accurate to a few hundred pixels, so near a border the answer is a coin
-    toss; skipping it keeps focus from flickering between neighbours. Probes
-    that leave the screen are ignored: nothing there could be confused with it.
+    dead_zone_px of a border between two things: the same point moved by up to
+    dead_zone_px would land somewhere else. Probed in 8 directions (corners on a
+    diagonal too) at half and full distance (a window narrower than the dead
+    zone is not skipped over). Gaze is only accurate to a few hundred pixels, so
+    near a border the answer is a coin toss; skipping it keeps focus from
+    flickering between neighbours. Probes that leave the screen are ignored:
+    nothing there could be confused with it.
     """
     screen = next((s for s in screens if s.index == screen_index), None)
     if screen is None:
@@ -75,8 +82,14 @@ def window_under_gaze(
     hit = topmost_at(on_screen, px, py)
     if hit is None:
         return None
-    d = dead_zone_px
-    for qx, qy in ((px - d, py), (px + d, py), (px, py - d), (px, py + d)):
+    for qx, qy in _probes(px, py, dead_zone_px):
         if screen.rect.contains(qx, qy) and topmost_at(on_screen, qx, qy) != hit:
             return None
     return hit
+
+
+_DIRECTIONS = [(math.cos(a), math.sin(a)) for a in (i * math.pi / 4 for i in range(8))]
+
+
+def _probes(px: float, py: float, d: float) -> list[tuple[float, float]]:
+    return [(px + r * dx, py + r * dy) for r in (d / 2, d) for dx, dy in _DIRECTIONS]

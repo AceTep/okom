@@ -50,6 +50,7 @@ class CalibrationConfig:
     wrong_screen_after_s: float
     wrong_screen_conf: float
     max_pause_s: float
+    use_quick: bool
 
 
 @dataclass(frozen=True, slots=True)

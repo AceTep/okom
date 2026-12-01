@@ -15,6 +15,8 @@ target:
                       # window: the window under the gaze point (uses x, y from gaze.main)
   dead_zone_px: 100   # window mode: no decision this close to a border between two windows
   refresh_s: 0.5      # window mode: re-read the window list this often, and after every switch
+  settle_s: 1.0       # window mode: after our own switch, wait up to this long for the window
+                      # list to show it (KWin reports it late; see docs/dnevnik.md)
 
 highlight:
   dim_inactive: true  # KDE: dim every window except the focused one while app.main runs
