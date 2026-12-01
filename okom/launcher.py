@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 from gaze.selection import read_recordings
 from okom.commands import (
     MODEL_FILE,
+    OPTIONAL,
     QUALITY_COLOR,
     REPO_ROOT,
     Command,
@@ -150,6 +151,10 @@ class Launcher(QWidget):
         if not can_share_camera():
             self.share_camera.setEnabled(False)
             self.share_camera.setToolTip("Needs pw-v4l2 (Fedora: sudo dnf install pipewire-v4l2)")
+        self.gaze_dot = QCheckBox("Show gaze dot")
+        self.gaze_dot.setToolTip(
+            "Draw a dot where OKOM thinks you look (gaze.monitor); clicks pass through it"
+        )
 
         self.calibrate_btn = QPushButton("Calibrate")
         self.calibrate_btn.clicked.connect(self.calibrate)
@@ -165,6 +170,7 @@ class Launcher(QWidget):
         controls.addWidget(self.calibrate_btn, 1, 0)
         controls.addWidget(self.start_btn, 1, 1)
         controls.addWidget(self.hide_btn, 1, 2)
+        controls.addWidget(self.gaze_dot, 2, 2)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -291,6 +297,7 @@ class Launcher(QWidget):
         busy = self._mode != "idle"
         self.condition.setEnabled(not busy)
         self.share_camera.setEnabled(not busy and can_share_camera())
+        self.gaze_dot.setEnabled(not busy)
         self.calibrate_btn.setEnabled(not busy and self.model_ok and bool(condition))
         can_start = self.model_ok and self.calibration is not None and self.calibration.usable
         self.start_btn.setEnabled(self._mode == "running" or (not busy and can_start))
@@ -323,7 +330,9 @@ class Launcher(QWidget):
         if self._mode != "idle" or not self.start_btn.isEnabled():
             return
         self._mode = "running"
-        for cmd in start_commands(self.calibration.path, self.share_camera.isChecked()):
+        for cmd in start_commands(
+            self.calibration.path, self.share_camera.isChecked(), self.gaze_dot.isChecked()
+        ):
             self._run(cmd)
         self.refresh()
 
@@ -376,6 +385,11 @@ class Launcher(QWidget):
             self._refresh_conditions()
             self.refresh()
             self._report_calibration()
+            return
+        elif self._mode == "running" and label == OPTIONAL:
+            # only the dot is gone; the engine and the app keep working without it.
+            # No refresh(): it would overwrite the error with "Running…".
+            self._error(f"{label} stopped (exit code {code}), see the log.")
             return
         elif self._mode == "running":
             # one of the two died on its own: stop the other, it is useless alone

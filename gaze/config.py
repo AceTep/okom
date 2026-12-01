@@ -56,6 +56,7 @@ class CalibrationConfig:
 class UdpConfig:
     host: str
     port: int
+    monitor_port: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,19 @@ class ModelConfig:
     threshold_feature: str
     softness_deg: float
     unsure_below: float
+
+
+@dataclass(frozen=True, slots=True)
+class PointConfig:
+    enabled: bool
+    feature_set: str
+    ridge_alpha: float
+
+
+@dataclass(frozen=True, slots=True)
+class MonitorConfig:
+    stale_s: float
+    dot_radius_px: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +97,8 @@ class GazeConfig:
     calibration: CalibrationConfig
     udp: UdpConfig
     model: ModelConfig
+    point: PointConfig
+    monitor: MonitorConfig
     smoothing: SmoothingConfig
 
 

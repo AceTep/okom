@@ -21,9 +21,16 @@ SIDE_BY_SIDE = [("DP-0", 0, 0, 1920, 1080), ("DP-2", 1920, 0, 1920, 1080)]
 
 
 def fake_session(
-    pitch_by_screen=(-20.0, -5.0), noise=1.0, seed=0, yaw_by_screen=(0.0, 0.0), screens=STACKED
+    pitch_by_screen=(-20.0, -5.0),
+    noise=1.0,
+    seed=0,
+    yaw_by_screen=(0.0, 0.0),
+    screens=STACKED,
+    yaw_per_x=0.0,
 ) -> SessionResult:
-    """Two screens, 5x3 points, 30 Hz; pitch (and yaw) depend on the screen, pitch on the row."""
+    """Two screens, 5x3 points, 30 Hz; pitch (and yaw) depend on the screen, pitch on the row.
+
+    yaw_per_x > 0 also turns the head with the point's column (for the point model)."""
     cfg = load_config()
     timeline = build_timeline([0, 1], cfg.calibration, start=1000.0)
     rng = np.random.default_rng(seed)
@@ -34,7 +41,8 @@ def fake_session(
         face = make_face()
         if isinstance(target, Target):
             pitch = pitch_by_screen[target.screen] + 6 * (target.y - 0.5) + rng.normal(0, noise)
-            yaw = yaw_by_screen[target.screen] + rng.normal(0, noise)
+            yaw = yaw_by_screen[target.screen] + yaw_per_x * (target.x - 0.5)
+            yaw += rng.normal(0, noise)
             face = Face(face.points, {"eyeBlinkLeft": 0.0}, rotation(pitch, yaw, 0))
         samples.append(Sample(t, face, 1))
         t += 1 / 30
@@ -208,3 +216,39 @@ def test_train_predictor_uses_yaw_for_side_by_side(tmp_path) -> None:
     assert predictor.predict(vector)[0] == 0  # turned left = screen 0
     vector[FEATURE_NAMES.index("yaw")] = 0.0
     assert predictor.predict(vector)[0] == 1
+
+
+def test_point_model_follows_the_head(tmp_path) -> None:
+    from gaze.models import (
+        build_dataset,
+        make_point_ridge,
+        point_error_px,
+        point_leave_one_point_out,
+        train_point_predictor,
+    )
+
+    rec = load(save(fake_session(yaw_per_x=-30.0), load_config(), "pt", out_dir=tmp_path))
+    data = build_dataset([rec], ("pitch", "yaw"), 0.5)
+    assert data.target.shape == (len(data.screen), 2)
+    sizes = np.tile([1920.0, 1080.0], (len(data.screen), 1))
+    err = point_error_px(point_leave_one_point_out(data, make_point_ridge), data.target, sizes)
+    assert np.median(err) < 150  # the centre would be ~650 px off
+
+    point = train_point_predictor(rec, "head", 0.5, alpha=1.0)
+    assert sorted(point.models) == [0, 1]
+    left, right = np.zeros(len(FEATURE_NAMES)), np.zeros(len(FEATURE_NAMES))
+    left[FEATURE_NAMES.index("pitch")] = right[FEATURE_NAMES.index("pitch")] = -5.0
+    left[FEATURE_NAMES.index("yaw")], right[FEATURE_NAMES.index("yaw")] = 15.0, -15.0
+    assert point.predict(left, 1)[0] < 0.2 and point.predict(right, 1)[0] > 0.8
+    far = right.copy()
+    far[FEATURE_NAMES.index("yaw")] = -90.0
+    assert point.predict(far, 1)[0] == 1.0  # clipped to the screen
+    assert point.predict(left, 7) == (0.5, 0.5)  # no model for that screen
+
+
+def test_point_model_rejects_unknown_feature_set(tmp_path) -> None:
+    from gaze.models import train_point_predictor
+
+    rec = load(save(fake_session(), load_config(), "pt", out_dir=tmp_path))
+    with pytest.raises(ValueError, match="feature set"):
+        train_point_predictor(rec, "nose", 0.5, alpha=1.0)

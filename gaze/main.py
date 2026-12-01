@@ -4,9 +4,10 @@
     python -m gaze.main --condition normal    # newest calibration with that condition
     python -m gaze.main --recording DIR       # model from a chosen calibration
 
-The model is trained at start-up from a saved calibration (a fraction of a
-second), so there is no separate model file that could get out of date.
-x and y are sent as the screen centre for now; only the screen is estimated.
+The models are trained at start-up from a saved calibration (a fraction of a
+second), so there is no separate model file that could get out of date: one
+for the screen, and one per screen for the point within it (x, y). With
+point.enabled off, x and y are sent as the screen centre.
 """
 
 from __future__ import annotations
@@ -17,12 +18,12 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from gaze.calibration import load
+from gaze.calibration import Recording, load
 from gaze.camera import Camera
 from gaze.config import GazeConfig, load_config
 from gaze.features import extract, is_blinking, primary_face
 from gaze.landmarks import LandmarkDetector
-from gaze.models import ScreenPredictor, train_predictor
+from gaze.models import PointPredictor, ScreenPredictor, train_point_predictor, train_predictor
 from gaze.selection import choose, read_recordings
 from gaze.sender import GazeSender
 from gaze.smoothing import OneEuroFilter
@@ -42,20 +43,25 @@ def build_message(
     blink: bool,
     predictor: ScreenPredictor,
     unsure_below: float,
+    point: PointPredictor | None = None,
 ) -> GazeMessage:
-    """Protocol message for one frame. vector is None when no face was found."""
+    """Protocol message for one frame. vector is None when no face was found.
+
+    x, y stay at the centre when there is no point model or no confident screen."""
     if vector is None:
         return GazeMessage(
             t=t, face=False, users=users, screen=None, x=0.5, y=0.5, conf=0.0, blink=False
         )
     screen, conf = predictor.predict(vector)
+    sure = conf >= unsure_below
+    x, y = point.predict(vector, screen) if point is not None and sure else (0.5, 0.5)
     return GazeMessage(
         t=t,
         face=True,
         users=users,
-        screen=screen if conf >= unsure_below else None,
-        x=0.5,
-        y=0.5,
+        screen=screen if sure else None,
+        x=x,
+        y=y,
         conf=conf,
         blink=blink,
     )
@@ -81,12 +87,7 @@ def _choose(condition: str | None) -> Path:
     return choice.recording.path
 
 
-def make_predictor(
-    cfg: GazeConfig, recording_path: Path | None, condition: str | None = None
-) -> ScreenPredictor:
-    if recording_path is None:
-        recording_path = _choose(condition)
-    rec = load(recording_path)
+def make_predictor(cfg: GazeConfig, rec: Recording) -> ScreenPredictor:
     m = cfg.model
     try:
         predictor, data = train_predictor(
@@ -112,16 +113,31 @@ def make_predictor(
     return predictor
 
 
-def run(cfg: GazeConfig, predictor: ScreenPredictor) -> None:
-    sender = GazeSender(cfg.udp.host, cfg.udp.port)
+def make_point_predictor(cfg: GazeConfig, rec: Recording) -> PointPredictor | None:
+    p = cfg.point
+    if not p.enabled:
+        log.info("point model off: x, y sent as the screen centre")
+        return None
+    try:
+        point = train_point_predictor(
+            rec, p.feature_set, cfg.features.blink_threshold, p.ridge_alpha
+        )
+    except ValueError as exc:
+        raise SystemExit(f"config error in point: {exc}") from None
+    log.info("point model ridge [%s] for screens %s", p.feature_set, sorted(point.models) or "none")
+    return point
+
+
+def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | None = None) -> None:
+    sender = GazeSender(cfg.udp.host, (cfg.udp.port, cfg.udp.monitor_port))
     smooth = (
         OneEuroFilter(cfg.smoothing.min_cutoff_hz, cfg.smoothing.beta, cfg.smoothing.d_cutoff_hz)
         if cfg.smoothing.enabled
         else None
     )
     log.info(
-        "sending to udp://%s:%d, smoothing %s",
-        cfg.udp.host, cfg.udp.port, "on" if smooth else "off",
+        "sending to udp://%s:%d (gaze dot :%d), smoothing %s",
+        cfg.udp.host, cfg.udp.port, cfg.udp.monitor_port, "on" if smooth else "off",
     )  # fmt: skip
     screens: Counter = Counter()
     frames, last_status, detect_ms = 0, time.monotonic(), 0.0
@@ -146,7 +162,7 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor) -> None:
                 elif smooth is not None:
                     smooth.reset()
                 msg = build_message(
-                    frame.t, len(faces), vector, blink, predictor, cfg.model.unsure_below
+                    frame.t, len(faces), vector, blink, predictor, cfg.model.unsure_below, point
                 )
                 sender.send(msg)
                 frames += 1
@@ -176,7 +192,8 @@ def main() -> None:
     args = parser.parse_args()
     sigterm_as_keyboard_interrupt()  # Stop in the launcher must restore the camera too
     cfg = load_config()
-    run(cfg, make_predictor(cfg, args.recording, args.condition))
+    rec = load(args.recording or _choose(args.condition))
+    run(cfg, make_predictor(cfg, rec), make_point_predictor(cfg, rec))
 
 
 if __name__ == "__main__":
