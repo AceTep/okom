@@ -832,3 +832,46 @@ Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastrese
 - obrazac informiranog pristanka: što se bilježi (bez slika i videa, bez upisanog teksta, pod šifrom), čuvanje do 28. 2. 2027., dobrovoljnost, odustajanje i brisanje.
 
 202 testa prolaze.
+### Način "prebaci kad počnem tipkati"
+
+**Cilj:** fokus se ne prebacuje sam od sebe nakon dwella, nego tek kad korisnik počne tipkati, i to u prozor u koji gleda. To je rješenje Midas touch problema: pogled na drugi prozor ništa ne mijenja dok se ne počne tipkati.
+
+**Odluke (s Mateom)**
+- **Bez prečica.** Okidač je bilo koja tipka.
+- **Samo prva tipka nakon pauze** (`typing.pause_s`, 1 s). Unutar tipkanja fokus se nikad ne miče. Inače bi pogled na dokumentaciju usred pisanja poslao iduće slovo u dokumentaciju.
+- **Prva tipka ne smije otići u stari prozor.** Compositor tipku šalje odmah, a OKOM prebaci fokus tek ~20 ms kasnije. Zato OKOM preuzima tipkovnicu: na Linuxu `evdev` grab fizičkih tipkovnica, a sve tipke odmah idu dalje kroz virtualnu tipkovnicu (`/dev/uinput`). Samo prvu tipku nakon pauze zadrži dok se fokus ne prebaci, najdulje `hold_max_s` (0,3 s). Tipke pritisnute u međuvremenu čekaju u međuspremniku kernela, pa im se redoslijed ne mijenja.
+- **Cilj:** prozor koji se gleda barem `look_s` (0,3 s), uz pogled ne stariji od `fresh_s` (0,5 s). U načinu po ekranu cilj je aktivni prozor tog ekrana ako ga ima (ručni Alt+Tab se ne poništava), inače gornji.
+- Bilježi se samo **trenutak** pritiska, nikad koja je tipka.
+
+**Sigurnost**
+- Tipkovnica se preuzima tek kad nijedna tipka nije pritisnuta. Inače compositor ne bi vidio otpuštanje (npr. Entera kojim je app pokrenut) i tipka bi se ponavljala.
+- Svaka greška u niti za tipke odmah vraća tipkovnicu, a app nastavlja s dwellom.
+- Ako se proces sruši ili bude ubijen, kernel sam vraća tipkovnicu.
+- Rizik koji ostaje: ako se proces zamrzne, tipkovnica ne radi dok se ne ugasi. Miš i dalje radi, pa **Stop** u launcheru ili zatvaranje prozora rješava stvar (SIGTERM, a nakon 5 s SIGKILL).
+
+**Dozvole:** čitanje tipkovnice traži grupu `input` (`sudo usermod -aG input $USER`, pa odjava). Time svaki program tog korisnika može čitati tipkovnicu, što je poznata cijena za privatnost. Pisanje u `/dev/uinput` Fedora daje prijavljenom korisniku. Bez dozvole app javlja točne korake i radi s dwellom.
+
+**Izvedba:** `app/typing.py` (logika, testirana), `app/backends/keys_evdev.py` (Linux), `KeyGate` u `app/backends/base.py`. Postavke su `target.trigger: dwell | typing` i `typing:`, a u launcheru kvačica **Switch when I start typing** (`app.main --trigger typing`). Windows još nije napravljen (low-level hook tipkovnice). Nova ovisnost je `evdev` (samo Linux).
+
+**Provjereno:** testovi za "gledanje", prvu tipku nakon pauze, zadržavanje tipke (i da nikad ne čeka dulje od `hold_max_s`), cilj u načinu po ekranu, petlju s lažnim backendom i povratak na dwell bez dozvola. Na stvarnom sustavu: bez grupe `input` app ispravno javlja što treba i radi s dwellom. Samo preuzimanje tipkovnice još nije isprobano, jer treba grupu `input`. 200 testova prolazi.
+
+**Proba uživo (Mateo, 4.12.):**
+- Radi: 5 prebacivanja na prvu tipku nakon pauze, svako `ok`.
+- Usput pronađena greška: preuzet je i miš **Logitech MX Master 3**, jer se njegov uređaj predstavlja s tipkama slova (za dodatne gumbe) uz pomake i klik. Pokreti miša su tako cijelo vrijeme išli kroz OKOM, pa bi zamrznuti OKOM uzeo i miš, a miš je jedini izlaz.
+- **Popravak:** uređaj koji pomiče pokazivač (`EV_REL`, `EV_ABS`, `BTN_LEFT` ili `BTN_TOUCH`) nikad se ne preuzima (`is_keyboard`). Provjereno na stvarnim uređajima: preuzima se samo tipkovnica laptopa. Dodatni gumbi miša idu izravno, mimo OKOM-a, pa ne pokreću prebacivanje.
+
+### Naznaka prozora u koji će otići tipkanje (okvir)
+
+**Problem:** u načinu s tipkanjem fokus se ne mijenja dok se ne počne tipkati, pa korisnik ne vidi kamo će otići prvo slovo. To je povratna informacija koja nedostaje, a tema kolegija je baš interakcija.
+
+**Rješenje:** tanki narančasti okvir oko prozora koji bi dobio fokus kad se počne tipkati, `app/preview.py` (`python -m app.preview`). Okvira nema dok se gleda prozor koji već ima fokus, dok pogled nije stabilan (`typing.look_s`) i kad nema lica (`typing.fresh_s`). Logika je u `TypingTrigger.preview()`, istoj kao za prvu tipku, pa okvir i tipkanje ne mogu pokazati različito.
+
+**Izvedba**
+- `app.main` (petlja s tipkanjem) šalje pravokutnik ciljnog prozora preko UDP-a (`typing.preview_port`, 5557) samo kad se promijeni, i još jednom svakih 1 s, za okvir pokrenut kasnije. Pri gašenju šalje "ništa", da okvir ne ostane.
+- `app.preview` crta okvir u prozirnom X11 override-redirect prozoru, istom tehnikom kao točka pogleda: uvijek je na vrhu, ne prima klikove ni fokus i `app/` ga ne vidi kao prozor.
+- Funkcija koja bira X11 za takve prozore premještena je iz `gaze/monitor.py` u `shared/overlay.py`. `app/` je sad koristi bez ovisnosti o `gaze/`.
+- Launcher uz **Switch when I start typing** pokreće i `app.preview` kao neobavezan pomoćni proces: ako se ugasi, ostalo radi dalje. Prekidač je `typing.preview`.
+
+**Odbačeno:** KDE-ov efekt "Highlight Window" (onaj kod prelaska mišem preko trake zadataka) zatamni cijeli ekran oko prozora. Pri svakom pogledu to bi bljesnulo, a okvir je diskretan.
+
+**Provjereno:** testovi (okvir samo dok cilj nema fokus, poruke, slanje samo promjena, čišćenje pri gašenju, launcher). Uživo, sam okvir: pravokutnik poslan na poznato mjesto ima narančaste rubne piksele (233, 105, 56), nakon "ništa" okvir nestaje, KDE backend ga ne vidi, a SIGTERM ga uredno gasi. S cijelim tokom (Mateo, 4.12.): radi. Preuzeta je samo tipkovnica laptopa, a bilo je 3 prebacivanja na prvu tipku. 203 testa prolaze.
