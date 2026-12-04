@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -91,11 +93,28 @@ def make_logreg():
     return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
 
 
+def make_knn():
+    """k nearest neighbours: no shape assumed at all, a check on the linear models."""
+    return make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=15))
+
+
+def make_mlp():
+    """A small neural network: can bend the border between screens."""
+    return make_pipeline(
+        StandardScaler(),
+        MLPClassifier(hidden_layer_sizes=(16,), alpha=1e-2, max_iter=2000, random_state=0),
+    )
+
+
 MODELS: dict[str, tuple[Callable[[], object], tuple[str, ...] | None]] = {
     # name: (factory, fixed feature set or None = try every FEATURE_SETS entry)
     "threshold(pitch)": (ThresholdClassifier, ("pitch",)),
     "threshold(yaw)": (ThresholdClassifier, ("yaw",)),
     "logreg": (make_logreg, None),
+    "knn": (make_knn, HEAD),
+    "knn+eyes": (make_knn, HEAD + EYES),
+    "mlp": (make_mlp, HEAD),
+    "mlp+eyes": (make_mlp, HEAD + EYES),
 }
 
 
