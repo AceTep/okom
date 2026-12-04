@@ -49,6 +49,9 @@ class TypingConfig:
     look_s: float
     fresh_s: float
     hold_max_s: float
+    preview: bool
+    preview_port: int
+    preview_border_px: int
 
 
 @dataclass(frozen=True, slots=True)

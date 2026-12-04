@@ -26,32 +26,17 @@ import signal
 import socket
 import sys
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from gaze.config import MonitorConfig, load_config
 from shared.logs import setup_logging
+from shared.overlay import qt_platform
 from shared.protocol import GazeMessage, ProtocolError
 
 log = logging.getLogger("gaze.monitor")
 
 GAZE_DIR = Path(__file__).resolve().parent.parent / "data" / "gaze"
-
-
-def qt_platform(platform: str, env: Mapping[str, str]) -> str | None:
-    """Qt platform plugin to force, None to leave Qt's choice (Windows, macOS).
-
-    Raises RuntimeError on Linux without X11: as a Wayland window the dot could
-    become the focus target, so it does not start at all."""
-    if not platform.startswith("linux"):
-        return None
-    if env.get("DISPLAY"):
-        return "xcb"  # also when QT_QPA_PLATFORM=wayland is set: that would be the trap
-    raise RuntimeError(
-        "the gaze dot needs X11 (XWayland under Wayland) and DISPLAY is not set; "
-        "without it the dot would be an ordinary window that app/ could focus"
-    )
 
 
 @dataclass(frozen=True, slots=True)

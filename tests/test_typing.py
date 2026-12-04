@@ -12,7 +12,15 @@ from app.mapping import screen_target
 from app.typing import LookTracker, TypingTrigger, hold_and_switch
 from tests.test_window_mode import WINDOWS, FakeBackend, Script, look
 
-CFG = TypingConfig(pause_s=1.0, look_s=0.3, fresh_s=0.5, hold_max_s=0.3)
+CFG = TypingConfig(
+    pause_s=1.0,
+    look_s=0.3,
+    fresh_s=0.5,
+    hold_max_s=0.3,
+    preview=False,
+    preview_port=5557,
+    preview_border_px=4,
+)
 
 
 def test_look_needs_time_and_a_current_gaze() -> None:
@@ -183,3 +191,40 @@ def test_is_keyboard() -> None:
     # a mouse that also claims letters (Logitech MX Master 3): never grabbed, it moves the pointer
     assert not is_keyboard({1: [30, 44, 57, 272], 2: [0, 1]}, "Logitech MX Master 3", ec)
     assert not is_keyboard({1: [30, 44, 57, 330], 3: [0, 1]}, "touchpad keyboard", ec)
+
+
+def test_preview_shows_the_target_only_while_it_is_not_focused() -> None:
+    trig = trigger_looking_at("doc", active="editor")
+    assert trig.preview(100.5) == "doc"
+    trig.set_active("doc")
+    assert trig.preview(100.5) is None  # already focused: no frame
+    assert trigger_looking_at("doc", active="editor").preview(103.0) is None  # gaze stale
+
+
+def test_preview_messages_and_sender(monkeypatch) -> None:
+    import socket
+
+    from app.backends.base import Rect
+    from app.preview import PreviewSender, decode, encode
+
+    r = Rect(10, 20, 300, 200)
+    assert decode(encode(r)) == r and decode(encode(None)) is None
+    for bad in (b"[1, 2, 3]", b'"x"', b"[0, 0, 0, 10]", b"[0, 0, true, 10]"):
+        with pytest.raises(ValueError):
+            decode(bad)
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.settimeout(1.0)
+    sender = PreviewSender("127.0.0.1", listener.getsockname()[1])
+    try:
+        assert sender.update(r, now=0.0)
+        assert not sender.update(r, now=0.5)  # unchanged: not sent again...
+        assert sender.update(r, now=1.2)  # ...until RESEND_S has passed
+        assert sender.update(None, now=1.3)  # a change goes out at once
+        got = [decode(listener.recv(64)) for _ in range(3)]
+        assert got == [r, r, None]
+    finally:
+        sender.close()
+        assert decode(listener.recv(64)) is None  # closing clears the frame
+        listener.close()

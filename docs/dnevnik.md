@@ -824,3 +824,19 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 - Radi: 5 prebacivanja na prvu tipku nakon pauze, svako `ok`.
 - Usput pronađena greška: preuzet je i miš **Logitech MX Master 3**, jer se njegov uređaj predstavlja s tipkama slova (za dodatne gumbe) uz pomake i klik. Pokreti miša su tako cijelo vrijeme išli kroz OKOM, pa bi zamrznuti OKOM uzeo i miš, a miš je jedini izlaz.
 - **Popravak:** uređaj koji pomiče pokazivač (`EV_REL`, `EV_ABS`, `BTN_LEFT` ili `BTN_TOUCH`) nikad se ne preuzima (`is_keyboard`). Provjereno na stvarnim uređajima: preuzima se samo tipkovnica laptopa. Dodatni gumbi miša idu izravno, mimo OKOM-a, pa ne pokreću prebacivanje.
+
+### Naznaka prozora u koji će otići tipkanje (okvir)
+
+**Problem:** u načinu s tipkanjem fokus se ne mijenja dok se ne počne tipkati, pa korisnik ne vidi kamo će otići prvo slovo. To je povratna informacija koja nedostaje, a tema kolegija je baš interakcija.
+
+**Rješenje:** tanki narančasti okvir oko prozora koji bi dobio fokus kad se počne tipkati, `app/preview.py` (`python -m app.preview`). Okvira nema dok se gleda prozor koji već ima fokus, dok pogled nije stabilan (`typing.look_s`) i kad nema lica (`typing.fresh_s`). Logika je u `TypingTrigger.preview()`, istoj kao za prvu tipku, pa okvir i tipkanje ne mogu pokazati različito.
+
+**Izvedba**
+- `app.main` (petlja s tipkanjem) šalje pravokutnik ciljnog prozora preko UDP-a (`typing.preview_port`, 5557) samo kad se promijeni, i još jednom svakih 1 s, za okvir pokrenut kasnije. Pri gašenju šalje "ništa", da okvir ne ostane.
+- `app.preview` crta okvir u prozirnom X11 override-redirect prozoru, istom tehnikom kao točka pogleda: uvijek je na vrhu, ne prima klikove ni fokus i `app/` ga ne vidi kao prozor.
+- Funkcija koja bira X11 za takve prozore premještena je iz `gaze/monitor.py` u `shared/overlay.py`. `app/` je sad koristi bez ovisnosti o `gaze/`.
+- Launcher uz **Switch when I start typing** pokreće i `app.preview` kao neobavezan pomoćni proces: ako se ugasi, ostalo radi dalje. Prekidač je `typing.preview`.
+
+**Odbačeno:** KDE-ov efekt "Highlight Window" (onaj kod prelaska mišem preko trake zadataka) zatamni cijeli ekran oko prozora. Pri svakom pogledu to bi bljesnulo, a okvir je diskretan.
+
+**Provjereno:** testovi (okvir samo dok cilj nema fokus, poruke, slanje samo promjena, čišćenje pri gašenju, launcher). Uživo, sam okvir: pravokutnik poslan na poznato mjesto ima narančaste rubne piksele (233, 105, 56), nakon "ništa" okvir nestaje, KDE backend ga ne vidi, a SIGTERM ga uredno gasi. S cijelim tokom (Mateo, 4.12.): radi. Preuzeta je samo tipkovnica laptopa, a bilo je 3 prebacivanja na prvu tipku. 203 testa prolaze.

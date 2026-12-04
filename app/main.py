@@ -20,6 +20,7 @@ from app.backends.detect import create_backend, create_key_gate
 from app.config import TARGET_MODES, TRIGGERS, AppConfig, TargetConfig, load_config
 from app.decision import DwellDecider
 from app.mapping import focus_candidates, screen_of_active, screen_target, window_under_gaze
+from app.preview import PreviewSender
 from app.receiver import GazeReceiver
 from app.typing import TypingTrigger, hold_and_switch
 from shared.logs import setup_logging
@@ -209,6 +210,14 @@ def run_typing_mode(
             typing.titles[target.id] = target.title
         typing.trigger.set_active(lists.active_id())
         typing.trigger.gaze(msg.t, target.id if target else None)
+        if typing.preview is not None:
+            typing.preview.update(preview_rect(typing.trigger, lists, msg.t), time.monotonic())
+
+
+def preview_rect(trigger: TypingTrigger, lists: WindowList, now: float):
+    """Where the hint frame goes: the window typing would move focus to, or None."""
+    target = trigger.preview(now)
+    return next((w.rect for w in lists.windows if w.id == target), None) if target else None
 
 
 @dataclass
@@ -219,15 +228,20 @@ class Typing:
     gate: KeyGate
     focus_backend: FocusBackend  # the gate's thread must not share the main loop's connection
     titles: dict = field(default_factory=dict)  # window id -> title, for the log
+    preview: PreviewSender | None = None  # the hint frame (app.preview), if enabled
 
     def close(self) -> None:
         self.gate.close()  # the keyboard first, whatever else fails
         self.focus_backend.close()
+        if self.preview is not None:
+            self.preview.close()
 
 
 def start_typing(config: AppConfig) -> Typing | None:
     """The keyboard gate with its own backend; None, with the reason logged, if not possible."""
     typing = Typing(TypingTrigger(config.typing), create_key_gate(), create_backend())
+    if config.typing.preview:
+        typing.preview = PreviewSender(config.udp.host, config.typing.preview_port)
 
     def switch(window_id) -> bool:
         ok = typing.focus_backend.focus(window_id)
