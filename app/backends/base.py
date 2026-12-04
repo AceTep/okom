@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from shared.screens import order_screens
@@ -107,3 +108,25 @@ class FocusBackend(ABC):
 
     def close(self) -> None:  # noqa: B027 - optional hook
         """Release resources."""
+
+
+class KeyGateError(RuntimeError):
+    """The keyboard gate cannot run here; the message says what the user can do."""
+
+
+class KeyGate(ABC):
+    """Passes every key on, after on_press(time) for each press, which may hold it briefly.
+
+    Used by the typing trigger (app/typing.py). Reports only when a key is
+    pressed, never which key.
+    """
+
+    failed: str | None = None  # set when the gate stopped on an error (keyboard released)
+
+    @abstractmethod
+    def start(self, on_press: Callable[[float], None]) -> None:
+        """Take over the keyboards; raises KeyGateError with advice if it cannot."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Give the keyboards back."""

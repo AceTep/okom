@@ -40,6 +40,17 @@ def focus_target(screens: list[Screen], windows: list[Window], screen_index: int
     return candidates[0] if candidates else None
 
 
+def screen_target(screens: list[Screen], windows: list[Window], screen_index: int) -> Window | None:
+    """Screen mode's target for the typing trigger: the active window if it is on that screen
+    (a manual Alt+Tab there is kept), else the topmost one; None if the screen has none."""
+    screen = next((s for s in screens if s.index == screen_index), None)
+    if screen is None:
+        return None
+    on_screen = [w for w in windows if w.screen == screen.name]
+    active = next((w for w in on_screen if w.active), None)
+    return active or max(on_screen, key=lambda w: w.stack, default=None)
+
+
 def gaze_pixel(screen: Screen, x: float, y: float) -> tuple[float, float]:
     """Global logical pixel of a point given as 0..1 within the screen.
 

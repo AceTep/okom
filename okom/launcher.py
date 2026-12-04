@@ -156,8 +156,15 @@ class Launcher(QWidget):
         self.window_mode.setToolTip(
             "On: the window you look at gets focus. Off: the top window of the screen you look at"
         )
+        self.typing_trigger = QCheckBox("Switch when I start typing")
+        self.typing_trigger.setToolTip(
+            "Focus moves where you look on the first key after a pause in typing, not after a "
+            "dwell. Linux: needs group 'input' (sudo usermod -aG input $USER, log out and in)"
+        )
         try:
-            self.window_mode.setChecked(load_app_config().target.mode == "window")
+            target = load_app_config().target
+            self.window_mode.setChecked(target.mode == "window")
+            self.typing_trigger.setChecked(target.trigger == "typing")
         except (OSError, ValueError, TypeError) as exc:  # app.main will report it on Start
             log.warning("app/config.yaml: %s", exc)
         self.gaze_dot = QCheckBox("Show gaze dot")
@@ -187,6 +194,7 @@ class Launcher(QWidget):
         controls.addWidget(self.hide_btn, 1, 2)
         controls.addWidget(self.window_mode, 2, 1)
         controls.addWidget(self.gaze_dot, 2, 2)
+        controls.addWidget(self.typing_trigger, 3, 1)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -317,6 +325,7 @@ class Launcher(QWidget):
         self.share_camera.setEnabled(not busy and can_share_camera())
         self.gaze_dot.setEnabled(not busy)
         self.window_mode.setEnabled(not busy)
+        self.typing_trigger.setEnabled(not busy)
         self.calibrate_btn.setEnabled(not busy and self.model_ok and bool(condition))
         correctable = self.calibration is not None and self.calibration.usable
         self.quick_btn.setEnabled(not busy and self.model_ok and correctable)
@@ -353,11 +362,13 @@ class Launcher(QWidget):
             return
         self._mode = "running"
         mode = "window" if self.window_mode.isChecked() else "screen"
+        trigger = "typing" if self.typing_trigger.isChecked() else "dwell"
         for cmd in start_commands(
             self.calibration.path,
             self.share_camera.isChecked(),
             self.gaze_dot.isChecked(),
             mode,
+            trigger,
         ):
             self._run(cmd)
         self.refresh()
@@ -412,7 +423,7 @@ class Launcher(QWidget):
             self.refresh()
             self._report_calibration()
             return
-        elif self._mode == "running" and label == OPTIONAL:
+        elif self._mode == "running" and label in OPTIONAL:
             # only the dot is gone; the engine and the app keep working without it.
             # No refresh(): it would overwrite the error with "Running…".
             self._error(f"{label} stopped (exit code {code}), see the log.")
