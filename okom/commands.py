@@ -39,7 +39,8 @@ def calibrate_command(condition: str, share_camera: bool, quick: bool = False) -
     return python_module("calibration", "gaze.calibration", *args, share_camera=share_camera)
 
 
-OPTIONAL = "monitor"  # the gaze dot: may stop without stopping the others
+DOT, PREVIEW = "monitor", "preview"
+OPTIONAL = frozenset({DOT, PREVIEW})  # helpers that may stop without stopping the others
 
 
 def start_commands(
@@ -61,7 +62,9 @@ def start_commands(
         ),
     ]
     if gaze_dot:
-        commands.append(python_module(OPTIONAL, "gaze.monitor"))
+        commands.append(python_module(DOT, "gaze.monitor"))
+    if trigger == "typing":
+        commands.append(python_module(PREVIEW, "app.preview"))  # the frame where typing goes
     return commands
 
 

@@ -111,11 +111,11 @@ def test_only_unusable(tmp_path) -> None:
 
 
 def test_gaze_dot_command_only_when_asked() -> None:
-    from okom.commands import OPTIONAL
+    from okom.commands import DOT
 
     assert [c.label for c in start_commands(Path("/d/x"), share_camera=False)] == ["app", "gaze"]
     with_dot = start_commands(Path("/d/x"), share_camera=True, gaze_dot=True)
-    assert [c.label for c in with_dot] == ["app", "gaze", OPTIONAL]
+    assert [c.label for c in with_dot] == ["app", "gaze", DOT]
     assert with_dot[2].args == ["-m", "gaze.monitor"]  # never through pw-v4l2: no camera
 
 
@@ -149,3 +149,13 @@ def test_quick_note_follows_use_quick(tmp_path) -> None:
     meta_path.write_text(json.dumps(meta))
     assert chosen_calibration("normal", tmp_path, use_quick=True).quick_started is not None
     assert chosen_calibration("normal", tmp_path, use_quick=False).quick_started is None
+
+
+def test_typing_trigger_also_starts_the_preview_frame() -> None:
+    from okom.commands import OPTIONAL, PREVIEW
+
+    cmds = start_commands(Path("/d/x"), share_camera=False, mode="window", trigger="typing")
+    assert [c.label for c in cmds] == ["app", "gaze", PREVIEW] and PREVIEW in OPTIONAL
+    assert cmds[2].args == ["-m", "app.preview"]
+    dwell = start_commands(Path("/d/x"), share_camera=False, mode="window", trigger="dwell")
+    assert PREVIEW not in [c.label for c in dwell]

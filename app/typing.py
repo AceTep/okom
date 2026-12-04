@@ -72,6 +72,13 @@ class TypingTrigger:
         with self._lock:
             self._active = target
 
+    def preview(self, now: float) -> Hashable | None:
+        """The window the next start of typing would move focus to, for the on-screen hint:
+        looked at long enough and not the one that has focus; None to show nothing."""
+        with self._lock:
+            target = self._tracker.stable(now)
+            return None if target == self._active else target
+
     def on_key_press(self, now: float) -> Hashable | None:
         """The target to focus before this key is delivered, or None to let it through."""
         with self._lock:

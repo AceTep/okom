@@ -25,6 +25,9 @@ typing:               # trigger: typing. Linux needs the user in group "input" a
   look_s: 0.3         # look at a window at least this long for it to be the target
   fresh_s: 0.5        # no gaze sample for this long (face lost): no target, keys pass through
   hold_max_s: 0.3     # the first key waits for the focus switch at most this long
+  preview: true       # frame the window that typing would move focus to (app.preview)
+  preview_port: 5557  # app.main tells app.preview where to draw the frame
+  preview_border_px: 4
 
 highlight:
   dim_inactive: true  # KDE: dim every window except the focused one while app.main runs
