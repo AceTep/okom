@@ -7,7 +7,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping
 
-from app.backends.base import FocusBackend
+from app.backends.base import FocusBackend, KeyGate, KeyGateError
 from app.backends.dummy import DummyBackend
 
 log = logging.getLogger(__name__)
@@ -93,3 +93,12 @@ def _fallback(reason: str) -> DummyBackend:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     create_backend().close()
+
+
+def create_key_gate(platform: str = sys.platform) -> KeyGate:
+    """The keyboard gate of the typing trigger for this platform."""
+    if platform.startswith("linux"):
+        from app.backends.keys_evdev import EvdevKeyGate
+
+        return EvdevKeyGate()
+    raise KeyGateError(f"the typing trigger is not available on {platform} yet")

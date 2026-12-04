@@ -19,6 +19,9 @@ BIG = Window("big", "terminal", Rect(0, 1080, 1920, 1080), "eDP-1", 1, False)
 SMALL = Window("small", "chat", Rect(1200, 1380, 500, 400), "eDP-1", 2, False)
 WINDOWS = [LEFT, RIGHT, BIG, SMALL]
 DEAD = 100
+WINDOW_CFG = TargetConfig(
+    mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0, trigger="dwell"
+)
 
 
 def under(screen: int, x_px: float, y_px: float, windows=WINDOWS) -> str | None:
@@ -67,7 +70,7 @@ def test_border_crossing_does_not_restart_the_dwell() -> None:
 
 def test_bad_mode_fails_at_load() -> None:
     with pytest.raises(ValueError, match="target.mode"):
-        TargetConfig(mode="windows", dead_zone_px=100, refresh_s=0.5, settle_s=1.0)
+        TargetConfig(mode="windows", dead_zone_px=100, refresh_s=0.5, settle_s=1.0, trigger="dwell")
 
 
 class FakeBackend(FocusBackend):
@@ -129,7 +132,7 @@ def test_window_mode_loop_focuses_the_window_looked_at() -> None:
         + look(2.9, 1.0, 1, 1450, 500)  # then the small window on the laptop
     )
     decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
-    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
+    cfg = WINDOW_CFG
     with pytest.raises(KeyboardInterrupt):
         run_window_mode(backend, Script(messages), None, decider, cfg)
     assert backend.focused == ["right", "small"]
@@ -171,7 +174,7 @@ def test_late_focus_report_does_not_cause_a_second_switch() -> None:
 
     backend = LaggingBackend(WINDOWS, lag_reads=27)  # 0.9 s: longer than the cooldown
     decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
-    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
+    cfg = WINDOW_CFG
     with pytest.raises(KeyboardInterrupt):
         run_window_mode(backend, Script(look(0.0, 3.0, 0, 1500, 500)), None, decider, cfg)
     assert backend.focused == ["right"]  # once, although the list showed "left" for a while
@@ -210,7 +213,7 @@ def test_failing_backend_is_logged_once_not_per_sample(caplog) -> None:
 
     backend = Broken(WINDOWS)
     decider = DwellDecider(DecisionConfig(0.4, 0.8, 0.6, 0.5), current="left")
-    cfg = TargetConfig(mode="window", dead_zone_px=DEAD, refresh_s=0.0, settle_s=1.0)
+    cfg = WINDOW_CFG
     with pytest.raises(KeyboardInterrupt):
         run_window_mode(backend, Script(look(0.0, 2.0, 0, 1500, 500)), None, decider, cfg)
     failures = [r for r in caplog.records if "window list failed" in r.getMessage()]
