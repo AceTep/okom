@@ -107,7 +107,7 @@ ruff check . && ruff format .        # lint i format
 ## Postavke
 
 - `app/config.yaml`: dwell, pauza, prag pouzdanosti, port, način rada (ekran ili prozor) i mrtva zona, isticanje fokusiranog prozora, parametri lažnog pogleda.
-- `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, mreža i trajanje točaka, model za ekran, model za točku, zaglađivanje.
+- `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, pauza kad su u kadru dva podjednako bliska lica (`users`), mreža i trajanje točaka, model za ekran, model za točku, zaglađivanje.
 
 Nepoznat ili nedostajući ključ u konfiguraciji je greška, pa se tipfeler odmah vidi.
 

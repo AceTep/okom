@@ -36,6 +36,13 @@ class FeaturesConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class UsersConfig:
+    pause_when_unclear: bool
+    other_face_ratio: float
+    hold_s: float
+
+
+@dataclass(frozen=True, slots=True)
 class CalibrationConfig:
     grid_cols: int
     grid_rows: int
@@ -95,6 +102,7 @@ class GazeConfig:
     camera: CameraConfig
     landmarks: LandmarksConfig
     features: FeaturesConfig
+    users: UsersConfig
     calibration: CalibrationConfig
     udp: UdpConfig
     model: ModelConfig

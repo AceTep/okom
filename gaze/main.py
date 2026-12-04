@@ -16,6 +16,7 @@ import argparse
 import logging
 import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,7 @@ import numpy as np
 from gaze.calibration import Recording, load
 from gaze.camera import Camera
 from gaze.config import GazeConfig, load_config
-from gaze.features import FEATURE_NAMES, extract, is_blinking, primary_face
+from gaze.features import FEATURE_NAMES, extract, is_blinking, primary_face, user_unclear
 from gaze.landmarks import LandmarkDetector
 from gaze.models import PointPredictor, ScreenPredictor, train_point_predictor, train_predictor
 from gaze.selection import choose, quick_for, read_recordings
@@ -58,10 +59,17 @@ def build_message(
     predictor: ScreenPredictor,
     unsure_below: float,
     point: PointPredictor | None = None,
+    paused: bool = False,
 ) -> GazeMessage:
     """Protocol message for one frame. vector is None when no face was found.
 
-    x, y stay at the centre when there is no point model or no confident screen."""
+    x, y stay at the centre when there is no point model or no confident screen.
+    paused (unclear whose face it is): a face is there, but no screen, x, y or
+    confidence, so app/ neither switches nor counts it towards a dwell."""
+    if vector is not None and paused:
+        return GazeMessage(
+            t=t, face=True, users=users, screen=None, x=0.5, y=0.5, conf=0.0, blink=blink
+        )
     if vector is None:
         return GazeMessage(
             t=t, face=False, users=users, screen=None, x=0.5, y=0.5, conf=0.0, blink=False
@@ -79,6 +87,30 @@ def build_message(
         conf=conf,
         blink=blink,
     )
+
+
+@dataclass
+class UserPause:
+    """Paused while two faces are about equally close, and hold_s after.
+
+    The hold keeps one frame in which MediaPipe misses the second face from
+    letting a stranger's gaze through."""
+
+    hold_s: float
+    paused: bool = False
+    _until: float = float("-inf")
+
+    def update(self, t: float, unclear: bool) -> bool:
+        if unclear:
+            self._until = t + self.hold_s
+        paused = unclear or t < self._until
+        if paused != self.paused:
+            self.paused = paused
+            if paused:
+                log.info("two faces about equally close: gaze paused until one user is clear")
+            else:
+                log.info("one user again: gaze resumed")
+        return paused
 
 
 def _choose(condition: str | None) -> Path:
@@ -172,6 +204,7 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
         cfg.udp.host, cfg.udp.port, cfg.udp.monitor_port, "on" if smooth else "off",
     )  # fmt: skip
     screens: Counter = Counter()
+    user_pause = UserPause(cfg.users.hold_s)
     frames, last_status, detect_ms = 0, time.monotonic(), 0.0
     with Camera(cfg.camera) as cam, LandmarkDetector(cfg.landmarks) as det:
         try:
@@ -184,6 +217,9 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
                 faces = det.detect(frame)
                 detect_ms += (time.perf_counter() - t0) * 1000
                 face = primary_face(faces)
+                u = cfg.users
+                unclear = u.pause_when_unclear and user_unclear(faces, u.other_face_ratio)
+                paused = user_pause.update(frame.t, unclear)
                 vector, blink = None, False
                 if face is not None:
                     f = extract(face)
@@ -194,11 +230,18 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
                 elif smooth is not None:
                     smooth.reset()
                 msg = build_message(
-                    frame.t, len(faces), vector, blink, predictor, cfg.model.unsure_below, point
+                    frame.t,
+                    len(faces),
+                    vector,
+                    blink,
+                    predictor,
+                    cfg.model.unsure_below,
+                    point,
+                    paused,
                 )
                 sender.send(msg)
                 frames += 1
-                screens["none" if not msg.face else msg.screen] += 1
+                screens["paused" if paused else "none" if not msg.face else msg.screen] += 1
 
                 now = time.monotonic()
                 if now - last_status >= _STATUS_EVERY_S:

@@ -796,3 +796,17 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 - Vrijeme čekanja nakon vlastitog prebacivanja je u configu (`target.settle_s`).
 
 191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.
+
+### Pauza kad nije jasno tko je korisnik (više lica u kadru)
+
+**Problem:** MediaPipe traži do 2 lica, a `gaze` računa pogled iz većeg, tj. bližeg kameri. Kad netko sjedne pokraj korisnika ili se nagne do ekrana, lica su slične veličine. "Veće" lice tada može skakati s jednog na drugo, pa fokus ode kamo gleda netko drugi.
+
+**Pravilo:** ako je drugo lice barem `users.other_face_ratio` (60 %) veličine najbližeg, mjereno razmakom zjenica, ne zna se tko je korisnik. `gaze` tada šalje `screen: null`, `conf: 0` (lice je tu, ali nema procjene). `app/` takve poruke već preskače, pa se fokus ne mijenja ni dwellom ni tipkanjem, a protokol i `app/` ostaju isti. Pauza traje još `hold_s` (0,5 s) nakon što drugo lice nestane, jer MediaPipe zna drugo lice izgubiti na jednu sliku. Početak i kraj pauze zapisuju se u log jednom, a statusni redak broji pauzirane slike (`paused`).
+
+**Zašto omjer veličine, a ne "bilo koje drugo lice":** osoba daleko iza korisnika ili fotografija na zidu imaju puno manje lice. Korisnik je tad i dalje jasno najbliži, a pauza na svako lice mogla bi trajati stalno.
+
+**Prekidač:** `users.pause_when_unclear` (pravilo za robusnost: mjeriti s pauzom i bez nje).
+
+**Ograničenje:** pauza ne prepoznaje *tko* je korisnik. Ako on ode, a netko sjedne na njegovo mjesto, sustav nastavlja s pogledom te osobe. Pravo prepoznavanje lica nije u scopeu (teška ovisnost, biometrijski podatak). Lagani "potpis lica" iz MediaPipe točaka planiran je kao eksperiment, ako se na drugoj osobi pokaže da je pouzdan.
+
+**Provjereno:** testovi s lažnim licima (bliski kolega, daleka osoba, tri lica), "rep" pauze, logiranje jednom, i da pauzirana poruka nikad ne pomiče fokus. Uživo dok je korisnik sam u kadru: nema pauze, 29,9 FPS. S dva lica tek treba isprobati. 194 testa prolaze.

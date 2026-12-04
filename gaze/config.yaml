@@ -20,6 +20,11 @@ landmarks:
 features:
   blink_threshold: 0.5            # eyeBlink blendshape at or above this = blinking
 
+users:                    # more than one face in the frame (landmarks.num_faces: 2 to notice it)
+  pause_when_unclear: true  # screen = null while two faces are about equally close
+  other_face_ratio: 0.6   # a second face this big (pupil distance, vs the closest) makes it unclear
+  hold_s: 0.5             # stay paused this long after it is clear again (no flicker)
+
 calibration:
   grid_cols: 5        # points per screen: grid_cols x grid_rows
   grid_rows: 5        # 5 rows: 153 px instead of 176 px with 3 rows (docs/dnevnik.md); ~56 s

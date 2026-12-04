@@ -108,11 +108,28 @@ def extract(face: Face) -> Features:
     )
 
 
+def face_size(face: Face) -> float:
+    """Distance between the pupils in pixels: bigger = closer to the camera."""
+    return float(np.linalg.norm(face.points[RIGHT_EYE[2]] - face.points[LEFT_EYE[2]]))
+
+
 def primary_face(faces: list[Face]) -> Face | None:
     """The face closest to the camera (largest in the image)."""
     if not faces:
         return None
-    return max(faces, key=lambda f: np.linalg.norm(f.points[RIGHT_EYE[2]] - f.points[LEFT_EYE[2]]))
+    return max(faces, key=face_size)
+
+
+def user_unclear(faces: list[Face], other_face_ratio: float) -> bool:
+    """Two faces about equally close, so it is unclear whose gaze this is.
+
+    A second face counts only from other_face_ratio of the closest one's size
+    up: someone far behind the user (or a photo on the wall) is much smaller
+    and changes nothing, because the closest face is still clearly the user."""
+    if len(faces) < 2:
+        return False
+    first, second = sorted((face_size(f) for f in faces), reverse=True)[:2]
+    return second >= other_face_ratio * first
 
 
 def is_blinking(f: Features, threshold: float) -> bool:
