@@ -102,6 +102,7 @@ python -m app.backends.kde_wayland   # popis ekrana i prozora
 python -m gaze.camera                # otvara kameru i mjeri FPS, ne sprema slike
 python -m gaze.feature_probe         # značajke uživo u terminalu
 python -m gaze.feature_probe --compare  # prati točku po ekranima, usporedi značajke
+python -m gaze.clahe_probe           # pomaže li CLAHE (kontrast) pri ovom svjetlu
 pytest                               # testovi
 ruff check . && ruff format .        # lint i format
 ```

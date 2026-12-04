@@ -28,6 +28,9 @@ class LandmarksConfig:
     min_presence_confidence: float
     min_tracking_confidence: float
     quiet_native_logs: bool
+    clahe: bool
+    clahe_clip: float
+    clahe_tiles: int
 
 
 @dataclass(frozen=True, slots=True)

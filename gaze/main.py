@@ -114,6 +114,25 @@ def find_quick(cfg: GazeConfig, base: Path) -> Recording | None:
     return load(quick.path)
 
 
+def recorded_clahe(rec: Recording) -> bool:
+    """Whether the calibration was recorded with CLAHE (recordings from before it: no)."""
+    return bool(rec.meta.get("config", {}).get("landmarks", {}).get("clahe", False))
+
+
+def warn_if_clahe_differs(cfg: GazeConfig, rec: Recording) -> bool:
+    """CLAHE can move the face points a little: a model learnt without it may be off with it."""
+    if recorded_clahe(rec) == cfg.landmarks.clahe:
+        return False
+    log.warning(
+        "%s was recorded with CLAHE %s but landmarks.clahe is now %s: calibrate again "
+        "with the current setting for the best accuracy",
+        rec.path.name,
+        "on" if recorded_clahe(rec) else "off",
+        "on" if cfg.landmarks.clahe else "off",
+    )
+    return True
+
+
 def make_predictor(
     cfg: GazeConfig, rec: Recording, quick: Recording | None = None
 ) -> ScreenPredictor:
@@ -226,6 +245,7 @@ def main() -> None:
     cfg = load_config()
     path = args.recording or _choose(args.condition)
     rec, quick = load(path), find_quick(cfg, path)
+    warn_if_clahe_differs(cfg, rec)
     run(cfg, make_predictor(cfg, rec, quick), make_point_predictor(cfg, rec, quick))
 
 
