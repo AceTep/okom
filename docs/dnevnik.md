@@ -920,3 +920,24 @@ Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastrese
 - Protokol (`docs/korisnicki-test/protokol.md`) sad opisuje ove korake.
 
 **Provjereno:** testovi za redoslijed (P01, P03, P06, P07), sljedeći uvjet i naredbe po uvjetu. Launcher u nevidljivom načinu: za P03 predloži dwell, bez kalibracije odbije tipkanje, a nakon kraja zadatka ugasi OKOM i pokaže poruku (ne prebriše je "Ready."). Uživo tek treba isprobati.
+
+### CLAHE pri slabom ili bočnom svjetlu (prekidač, mjerenje slijedi)
+
+**Što je to:** CLAHE (contrast limited adaptive histogram equalisation) pojačava kontrast svakog dijela slike posebno (8 × 8 polja). Lice napola u sjeni tako dobiva kontrast i na tamnoj strani. Granica pojačanja (`clahe_clip`) sprečava da ravna tamna područja postanu šum. Radi samo na svjetlini (kanal L u Lab), a boje ostaju iste.
+
+**Izvedba:** `gaze/landmarks.py: to_rgb` obrađuje sliku prije MediaPipea kad je `landmarks.clahe: true`. Zadano je **isključen**, dok mjerenje ne pokaže da pomaže. Postavka se sprema uz svaku kalibraciju (`meta.json → config.landmarks`). `gaze.main` upozori kad kalibracija i config nisu snimljeni s istom postavkom, jer CLAHE malo pomakne točke lica, pa model naučen bez njega može griješiti s njim.
+
+**Cijena:** 4 ms po slici 1280×720. `gaze.main` s CLAHE-om radi na 30 FPS (MediaPipe 12–13 ms).
+
+**Alat:** `python -m gaze.clahe_probe` pušta svaku sliku s kamere kroz MediaPipe dvaput, bez CLAHE-a i s njim, dok korisnik gleda u jednu točku. Izvještava koliko je slika s licem, drhtanje nagiba glave i šarenice od slike do slike, te trajanje. Ništa se ne sprema.
+
+**Prvo mjerenje, dobro svjetlo (dnevno, 10 s):**
+
+| | lice nađeno | drhtanje nagiba | drhtanje šarenice | ms po slici |
+| --- | --- | --- | --- | --- |
+| bez CLAHE | 100 % | 0,58° | 2,03 % | 10,9 |
+| s CLAHE | 100 % | 0,74° | 2,10 % | 14,3 |
+
+Pri dobrom svjetlu CLAHE ne pomaže, a drhtanje je malo veće (pojačan šum). To se i očekivalo, pa ostaje isključen.
+
+**Sljedeće (ponedjeljak):** isto mjerenje pri slabom svjetlu i sa svjetlom sa strane, pa kalibracije u tim uvjetima s CLAHE-om i bez (uvjeti `dim` i `side-light`), za točnost ekrana i točke. Ovisno o rezultatu: CLAHE ostaje isključen, postaje zadan ili se uključuje samo kad je slika tamna.
