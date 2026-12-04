@@ -797,6 +797,33 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 
 191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.
 
+### Usporedba modela za ekran: kNN i MLP
+
+**Pitanje:** jesu li fleksibilniji modeli bolji od jednog praga na nagibu glave? Uspoređeni su kNN (15 susjeda) i mali MLP (16 neurona), na glavi te na glavi i očima, uz postojeće modele (`eval.screen_accuracy`, 9 snimanja, ekrani jedan iznad drugog).
+
+| Model [značajke] | Unutar snimanja: prosjek / najgore | Između snimanja (72 para): prosjek / najgori par |
+| --- | --- | --- |
+| **prag [nagib]** (zadano) | 98,4 / 91,8 % | **98,1 / 86,1 %** |
+| logreg [glava] | 98,5 / 93,7 % | 94,2 / 63,7 % |
+| logreg [glava + oči] | 98,0 / 93,7 % | 94,3 / 69,0 % |
+| logreg [glava + oči + kapci] | 98,3 / 95,3 % | 93,9 / 62,5 % |
+| logreg [glava + oči + položaj] | 99,3 / 96,7 % | 74,0 / 42,9 % |
+| MLP [glava] | 97,5 / 91,4 % | 93,2 / 61,9 % |
+| MLP [glava + oči] | 97,0 / 92,0 % | 93,3 / 70,0 % |
+| kNN [glava] | 94,6 / 86,3 % | 92,1 / 63,9 % |
+| kNN [glava + oči] | 94,8 / 85,9 % | 92,2 / 68,2 % |
+
+**Zaključak:** zadani model ostaje **prag na nagibu glave**. Unutar snimanja svi modeli s glavom daju 95–99 %. Između snimanja jedan prag je jasno najbolji (98,1 %, a ostali 92–94 %) i najmanje se kvari u najgorem paru (86 %, a ostali 62–70 %). Fleksibilniji modeli (logreg s više značajki, MLP, kNN) više nauče posebnosti jednog snimanja, pa sljedeći dan griješe više. To je ista pojava kao kod položaja glave za točku (74 % između snimanja). Za rad: jednostavno i determinističko pobjeđuje, i to se vidi tek u testu između snimanja.
+
+**Alat:** `eval.screen_accuracy` sad na kraju ispisuje sažetak, prosjek i najgore po modelu, unutar i između snimanja, umjesto 72 para po modelu. Između snimanja uspoređuje samo snimanja s istim ekranima. Mjerenje traje oko 4 min (MLP). 192 testa prolaze.
+
+**Zašto ovisi o danu.** Između dva dana mijenja se ono što kamera vidi, iako se gledaju isti ekrani: kut ekrana laptopa (kamera je na njemu, pa nekoliko stupnjeva više ili manje pomakne sve kutove glave), način sjedenja (visina, udaljenost, zakrenutost tijela) i svjetlo (koliko točno MediaPipe nalazi oči). Isti pogled na monitor zato drugi dan daje malo pomaknute brojeve.
+
+**Zašto to više šteti fleksibilnim modelima.** Prag gleda samo nagib glave, a razlika u nagibu između monitora i laptopa je oko 15°. Dnevni pomak od nekoliko stupnjeva zato većinu pogleda ostavlja na pravoj strani granice. Modeli s više značajki (logreg, MLP, kNN) uče granicu i iz okreta, nagiba u stranu i očiju, pa nauče i slučajnosti dana kalibracije, npr. malo okrenutu glavu dok se gleda gore. Te slučajnosti drugi dan ne vrijede. kNN uspoređuje s najbližim slikama iz kalibracije, koje su nakon pomaka često s krivog ekrana. MLP crta granicu tijesno oko podataka iz kalibracije, a pomaknuti podaci padaju tamo gdje ništa nije naučio.
+
+**Što je dokazano, a što je objašnjenje.** Dokazano je da su fleksibilni modeli lošiji između snimanja (tablica gore), a isti obrazac vrijedi i za položaj glave kod točke. Objašnjenje se slaže sa svim mjerenjima, ali nije zasebno provjereno. Provjera bi bila MLP samo na nagibu glave: ako je jednako dobar kao prag, krive su dodatne značajke, a ne vrsta modela.
+
+**Što se koristi:** prag na nagibu (ili okretu, kod ekrana jedan pokraj drugog), uz pouzdanost po udaljenosti od praga. Preostali dnevni pomak ne ispravlja složeniji model, nego brza kalibracija (16 s), nakon koje se prag nauči na staroj i novoj snimci zajedno. Ista logika vrijedi za točku unutar ekrana, gdje se koristi linearni ridge izabran po testu između snimanja.
 ### Način "prebaci kad počnem tipkati"
 
 **Cilj:** fokus se ne prebacuje sam od sebe nakon dwella, nego tek kad korisnik počne tipkati, i to u prozor u koji gleda. To je rješenje Midas touch problema: pogled na drugi prozor ništa ne mijenja dok se ne počne tipkati.
