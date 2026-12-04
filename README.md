@@ -90,7 +90,7 @@ Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na
 python -m eval.screen_accuracy        # ekran: točnost na svim snimanjima iz data/calibration/
 python -m eval.point_accuracy         # točka: promašaj u pikselima, i između snimanja
 python -m eval.window_accuracy        # prozori: koliko često fokus ode u pravi prozor, po rasporedu
-python -m eval.task --participant P01 --condition dwell   # zadatak za korisnički test
+python -m eval.task --participant P01 --condition dwell   # zadatak za korisnički test (ili launcher → User study)
 python -m eval.study_report           # rezultati korisničkog testa (data/study/)
 ```
 

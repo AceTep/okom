@@ -812,7 +812,7 @@ Sprema se samo to, u `data/study/<šifra>_<uvjet>_<vrijeme>.csv`. Upisani tekst 
 
 **Izmjene nakon Mateove probe (mišem, 2 × 5 riječi):**
 - Točna slova su zelena, a krivo je crveno i mora se obrisati Backspaceom prije nastavka, kao u pravom tipkanju. Backspace bez crvenog slova briše zadnje zeleno.
-- Jasna pauza između vježbe i pravog testa ("Practice done", pa odbrojavanje), jer oznaka "practice" nije bila dovoljno uočljiva.
+- Jasna pauza između vježbe i pravog testa ("Practice done – now comes the real test: 20 words", pa odbrojavanje), jer oznaka "practice" nije bila dovoljno uočljiva.
 - **Greška:** Backspace, Enter i strelice brojali su se kao tipfeleri (jedan tipfeler s ispravkom brojao se dvaput). Sad se broje samo slova.
 - **Greška u mjerenju:** klik tijekom pauze brojao se kao neželjeno prebacivanje zadnjeg pokusa, a sljedeći pokus je zato pokazivao vrijeme do fokusa 0,0 s. Sad se promjene fokusa između gotove riječi i sljedeće ne broje nikome. Pokus u kojem je fokus već bio u cilju, iako je trebalo prebacivanje, dobiva oznaku `prefocused`, a izvještaj ga izbacuje iz vremena prebacivanja.
 
@@ -902,3 +902,21 @@ Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastrese
 **Odbačeno:** KDE-ov efekt "Highlight Window" (onaj kod prelaska mišem preko trake zadataka) zatamni cijeli ekran oko prozora. Pri svakom pogledu to bi bljesnulo, a okvir je diskretan.
 
 **Provjereno:** testovi (okvir samo dok cilj nema fokus, poruke, slanje samo promjena, čišćenje pri gašenju, launcher). Uživo, sam okvir: pravokutnik poslan na poznato mjesto ima narančaste rubne piksele (233, 105, 56), nakon "ništa" okvir nestaje, KDE backend ga ne vidi, a SIGTERM ga uredno gasi. S cijelim tokom (Mateo, 4.12.): radi. Preuzeta je samo tipkovnica laptopa, a bilo je 3 prebacivanja na prvu tipku. 203 testa prolaze.
+
+### Korisnički test u launcheru (profili sudionika)
+
+**Cilj:** voditelj testa ne treba pamtiti naredbe, redoslijed uvjeta ni što koji uvjet pokreće.
+
+**Launcher → User study:**
+- **Participant:** šifra oblika `P01`. Ime se odbija već pri upisu.
+- **Redoslijed po protokolu:** šest permutacija uvjeta, a `P01` dobiva prvu, `P07` opet prvu. Launcher prikazuje redoslijed, kvačicom označava gotove uvjete (po datotekama u `data/study/`) i sam predloži sljedeći.
+- **Calibrate participant:** puna kalibracija pod uvjetom šifre (`p01`).
+- **Run task:**
+  - miš: pokreće samo zadatak;
+  - dwell: `app.main --mode window --trigger dwell` s kalibracijom sudionika, pa zadatak;
+  - tipkanje: isto s `--trigger typing` i okvirom (`app.preview`), pa zadatak.
+
+  Bez kalibracije sudionika odbija uz savjet. Kad zadatak završi, launcher ugasi OKOM i javi "P03 dwell: done". Ako se OKOM sruši usred zadatka, gasi i zadatak, jer uvjet tada nije ono što bi trebao biti.
+- Protokol (`docs/korisnicki-test/protokol.md`) sad opisuje ove korake.
+
+**Provjereno:** testovi za redoslijed (P01, P03, P06, P07), sljedeći uvjet i naredbe po uvjetu. Launcher u nevidljivom načinu: za P03 predloži dwell, bez kalibracije odbije tipkanje, a nakon kraja zadatka ugasi OKOM i pokaže poruku (ne prebriše je "Ready."). Uživo tek treba isprobati.

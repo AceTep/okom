@@ -369,7 +369,8 @@ def run(args: argparse.Namespace) -> Path | None:
             and not upcoming.practice
         ):
             # a clear break: the participant must know the real test starts now
-            message("Practice done", "the real test starts now")
+            real = sum(not t.practice for t in session.trials)
+            message("Practice done", f"now comes the real test: {real} words")
             QTimer.singleShot(
                 2000, lambda: countdown(COUNTDOWN_S, "real test: get ready", next_word)
             )
