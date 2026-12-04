@@ -796,3 +796,39 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 - Vrijeme čekanja nakon vlastitog prebacivanja je u configu (`target.settle_s`).
 
 191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.
+
+### Alat za korisnički test: zadatak, izvještaj i dokumenti
+
+**Zadatak** (`python -m eval.task --participant P01 --condition mouse|dwell|typing`) ima dva prozora, lijevi i desni: jedan pokraj drugog, ili po jedan na svakom ekranu (`--layout screens`). Svaki pokus prikaže kratku riječ u jednom prozoru, a u drugom strelicu prema njemu. Sudionik prebaci fokus metodom koja se testira i upiše riječ. Prve 3 riječi su vježba, slijedi jasna pauza s odbrojavanjem, pa 20 pravih. Oko četvrtine pokusa ostaje u istom prozoru, pa je svako prebacivanje u njima sigurno neželjeno.
+
+**Mjeri se po pokusu:**
+- vrijeme do fokusa u pravom prozoru;
+- vrijeme do prvog točnog slova i do kraja riječi;
+- slova u krivom prozoru (greške fokusa);
+- tipfeleri u pravom prozoru (greške tipkanja, odvojeno od fokusa);
+- neželjena prebacivanja.
+
+Sprema se samo to, u `data/study/<šifra>_<uvjet>_<vrijeme>.csv`. Upisani tekst se ne sprema, a šifra mora biti oblika `P01`, pa se ime odbija.
+
+**Izmjene nakon Mateove probe (mišem, 2 × 5 riječi):**
+- Točna slova su zelena, a krivo je crveno i mora se obrisati Backspaceom prije nastavka, kao u pravom tipkanju. Backspace bez crvenog slova briše zadnje zeleno.
+- Jasna pauza između vježbe i pravog testa ("Practice done", pa odbrojavanje), jer oznaka "practice" nije bila dovoljno uočljiva.
+- **Greška:** Backspace, Enter i strelice brojali su se kao tipfeleri (jedan tipfeler s ispravkom brojao se dvaput). Sad se broje samo slova.
+- **Greška u mjerenju:** klik tijekom pauze brojao se kao neželjeno prebacivanje zadnjeg pokusa, a sljedeći pokus je zato pokazivao vrijeme do fokusa 0,0 s. Sad se promjene fokusa između gotove riječi i sljedeće ne broje nikome. Pokus u kojem je fokus već bio u cilju, iako je trebalo prebacivanje, dobiva oznaku `prefocused`, a izvještaj ga izbacuje iz vremena prebacivanja.
+
+**Prvi podaci, miš (Mateo, nisu dio testa):** vrijeme do fokusa 0,4–1,6 s, riječ gotova za 1,2–2,9 s, nula slova u krivom prozoru.
+
+**Izvještaj** (`python -m eval.study_report`) daje jedan red po sudioniku i uvjetu, a zatim po uvjetu medijan preko sudionika, pa svaka osoba vrijedi jednako. Sadrži:
+- medijan vremena do fokusa, samo za pokuse u kojima je trebalo prebacivanje;
+- medijan vremena do riječi;
+- slova u krivom prozoru po pokusu;
+- neželjena prebacivanja po minuti pokusa.
+
+Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastreseni pokus ne pomakne rezultat.
+
+**Dokumenti** (`docs/korisnicki-test/`):
+- protokol: tijek, tekst za sudionika, redoslijed uvjeta mijenjan po sudionicima kroz svih 6 permutacija, što ako nešto zapne, što se gdje bilježi;
+- SUS upitnik na hrvatskom, s bodovanjem;
+- obrazac informiranog pristanka: što se bilježi (bez slika i videa, bez upisanog teksta, pod šifrom), čuvanje do 28. 2. 2027., dobrovoljnost, odustajanje i brisanje.
+
+202 testa prolaze.
