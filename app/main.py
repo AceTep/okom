@@ -1,23 +1,27 @@
 """Application: receive gaze, decide, move keyboard focus.
 
-python -m app.main                  # mode from app/config.yaml (target.mode)
+python -m app.main                  # mode and trigger from app/config.yaml (target)
 python -m app.main --mode window    # focus the window under the gaze point
 python -m app.main --mode screen    # focus the topmost window of the screen looked at
+python -m app.main --trigger typing # switch on the first key of typing, not after a dwell
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 import time
 from collections.abc import Hashable
+from dataclasses import dataclass, field
 
-from app.backends.base import FocusBackend, FocusEvents, Screen, Window
-from app.backends.detect import create_backend
-from app.config import TARGET_MODES, TargetConfig, load_config
+from app.backends.base import FocusBackend, FocusEvents, KeyGate, KeyGateError, Screen, Window
+from app.backends.detect import create_backend, create_key_gate
+from app.config import TARGET_MODES, TRIGGERS, AppConfig, TargetConfig, load_config
 from app.decision import DwellDecider
-from app.mapping import focus_candidates, screen_of_active, window_under_gaze
+from app.mapping import focus_candidates, screen_of_active, screen_target, window_under_gaze
 from app.receiver import GazeReceiver
+from app.typing import TypingTrigger, hold_and_switch
 from shared.logs import setup_logging
 from shared.protocol import GazeMessage
 from shared.signals import sigterm_as_keyboard_interrupt
@@ -169,6 +173,80 @@ def run_window_mode(backend, receiver, events, decider: DwellDecider, cfg: Targe
         lists.invalidate()
 
 
+def look_target(msg: GazeMessage, lists: WindowList, cfg: TargetConfig) -> Window | None:
+    """The window the sample marks for the typing trigger, in either mode."""
+    if cfg.mode == "window":
+        return window_target(msg, lists, cfg)
+    screens, windows = lists.get(time.monotonic())
+    return screen_target(screens, windows, msg.screen)
+
+
+def run_typing_mode(
+    backend, receiver, events, decider: DwellDecider, cfg: TargetConfig, typing: Typing
+) -> None:
+    """Gaze only marks the target; the keyboard gate switches on the first key of typing.
+
+    Returns if the gate fails (the keyboard is released then), so that the
+    caller can go on switching by dwell."""
+    lists = WindowList(backend, cfg.refresh_s)
+    receiving = False
+    last_error_log = float("-inf")
+    while typing.gate.failed is None:
+        if events is not None and events.poll() is not None:
+            lists.invalidate()
+        msg = receiver.recv(timeout=_IDLE_TIMEOUT_S)
+        receiving = _report_stream(msg, receiving)
+        if msg is None or not decider.usable(msg):
+            continue
+        try:
+            target = look_target(msg, lists, cfg)
+        except Exception:
+            if time.monotonic() - last_error_log >= _ERROR_LOG_EVERY_S:
+                log.exception("reading the window list failed (not repeated for 10 s)")
+                last_error_log = time.monotonic()
+            continue
+        if target is not None:
+            typing.titles[target.id] = target.title
+        typing.trigger.set_active(lists.active_id())
+        typing.trigger.gaze(msg.t, target.id if target else None)
+
+
+@dataclass
+class Typing:
+    """What the typing trigger needs while it runs."""
+
+    trigger: TypingTrigger
+    gate: KeyGate
+    focus_backend: FocusBackend  # the gate's thread must not share the main loop's connection
+    titles: dict = field(default_factory=dict)  # window id -> title, for the log
+
+    def close(self) -> None:
+        self.gate.close()  # the keyboard first, whatever else fails
+        self.focus_backend.close()
+
+
+def start_typing(config: AppConfig) -> Typing | None:
+    """The keyboard gate with its own backend; None, with the reason logged, if not possible."""
+    typing = Typing(TypingTrigger(config.typing), create_key_gate(), create_backend())
+
+    def switch(window_id) -> bool:
+        ok = typing.focus_backend.focus(window_id)
+        title = typing.titles.get(window_id, window_id)
+        log.info("typing: focus %r -> %s", title, "ok" if ok else "refused")
+        return ok
+
+    def on_press(now: float) -> None:
+        hold_and_switch(typing.trigger, now, switch, config.typing.hold_max_s)
+
+    try:
+        typing.gate.start(on_press)
+    except KeyGateError as exc:
+        log.error("typing trigger not available: %s. Switching by dwell instead.", exc)
+        typing.focus_backend.close()
+        return None
+    return typing
+
+
 def _report_stream(msg: GazeMessage | None, receiving: bool) -> bool:
     if msg is None and receiving:
         log.info("gaze stream stopped")
@@ -181,14 +259,21 @@ def main() -> None:
     setup_logging("app", "%(asctime)s %(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Move keyboard focus where the user looks.")
     parser.add_argument("--mode", choices=TARGET_MODES, help="overrides target.mode")
+    parser.add_argument("--trigger", choices=TRIGGERS, help="overrides target.trigger")
     args = parser.parse_args()
     config = load_config()
-    mode = args.mode or config.target.mode
+    target_cfg = dataclasses.replace(
+        config.target,
+        mode=args.mode or config.target.mode,
+        trigger=args.trigger or config.target.trigger,
+    )
+    mode = target_cfg.mode
     receiver = GazeReceiver(config.udp.host, config.udp.port)  # fails fast if the port is taken
     backend = create_backend()
     # A plain `kill` should also restore the desktop (e.g. turn the dimming off again).
     sigterm_as_keyboard_interrupt()
     events = None
+    typing = None
     try:
         if config.highlight.dim_inactive and not backend.start_highlight():
             log.info("highlight is not available with the %s backend", backend.name)
@@ -196,6 +281,14 @@ def main() -> None:
         events = backend.open_focus_events()
         if events is None:
             log.info("%s backend cannot report focus changes made outside OKOM", backend.name)
+        if target_cfg.trigger == "typing":
+            typing = start_typing(config)
+        if typing is not None:
+            log.info("mode %s, trigger typing (pause %.1f s)", mode, config.typing.pause_s)
+            decider = DwellDecider(config.decision)
+            run_typing_mode(backend, receiver, events, decider, target_cfg, typing)
+            failed = typing.gate.failed
+            log.error("keyboard gate stopped (%s); switching by dwell from now on", failed)
         if mode == "window":
             active = next((w for w in windows if w.active), None)
             decider = DwellDecider(config.decision, current=active.id if active else None)
@@ -204,7 +297,7 @@ def main() -> None:
                 config.target.dead_zone_px,
                 active.title if active else None,
             )
-            run_window_mode(backend, receiver, events, decider, config.target)
+            run_window_mode(backend, receiver, events, decider, target_cfg)
         else:
             decider = DwellDecider(config.decision, current=screen_of_active(screens, windows))
             log.info("mode screen, focused screen at start: %s", decider.current)
@@ -213,6 +306,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if typing is not None:
+            typing.close()
         if events is not None:
             events.close()
         backend.stop_highlight()

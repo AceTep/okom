@@ -43,12 +43,17 @@ OPTIONAL = "monitor"  # the gaze dot: may stop without stopping the others
 
 
 def start_commands(
-    recording: Path, share_camera: bool, gaze_dot: bool = False, mode: str | None = None
+    recording: Path,
+    share_camera: bool,
+    gaze_dot: bool = False,
+    mode: str | None = None,
+    trigger: str | None = None,
 ) -> list[Command]:
     """The exact recording shown in the launcher is the one gaze.main trains on.
 
-    mode ("screen" or "window") overrides target.mode in app/config.yaml."""
-    app_args = ["--mode", mode] if mode else []
+    mode ("screen" or "window") and trigger ("dwell" or "typing") override
+    target.mode and target.trigger in app/config.yaml."""
+    app_args = [*(["--mode", mode] if mode else []), *(["--trigger", trigger] if trigger else [])]
     commands = [
         python_module("app", "app.main", *app_args),
         python_module(
