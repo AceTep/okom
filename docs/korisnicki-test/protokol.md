@@ -35,14 +35,14 @@ Da redoslijed (umor, uvježbanost) ne utječe na rezultat, svaki sudionik ima dr
 ## Tijek
 
 1. **Dobrodošlica i pristanak (3 min).** Ukratko objasni o čemu je projekt (tekst ispod). Sudionik pročita i potpiše obrazac pristanka. Bez potpisa nema testa.
-2. **Šifra.** Dodijeli sljedeću slobodnu šifru i zapiši je u bilješke. Ime ne ide nigdje drugdje.
-3. **Kalibracija (1–2 min).** U launcheru, s uvjetom šifre sudionika (npr. `p01`), klikni **Calibrate**. Sudionik prati točku po oba ekrana. Kalibracija mora biti ocijenjena kao `good`, inače je ponovi.
-4. **Za svaki uvjet, redom iz tablice (oko 5 min svaki):**
+2. **Šifra.** Dodijeli sljedeću slobodnu šifru i zapiši je u bilješke. Ime ne ide nigdje drugdje. U launcheru (`python -m okom`) upiši šifru u **User study → Participant**. Launcher pokaže redoslijed uvjeta za tu šifru i predloži sljedeći.
+3. **Kalibracija (1–2 min).** Klikni **Calibrate participant**. Sudionik prati točku po oba ekrana. Kalibracija mora biti ocijenjena kao `good`, inače je ponovi.
+4. **Za svaki uvjet, redom kako ga launcher predloži (oko 5 min svaki):**
     1. Objasni uvjet (tekst ispod).
-    2. Pokreni zadatak za taj uvjet: 3 riječi za vježbu, zatim 20 pravih.
+    2. Klikni **Run task**. Launcher pokrene OKOM u pravom načinu (za miš ga ne pokreće) i zadatak: 3 riječi za vježbu, zatim 20 pravih. Kad zadatak završi, launcher sam ugasi OKOM.
     3. Nakon zadatka sudionik ispuni **SUS** za taj uvjet.
 5. **Kratki razgovor (3 min).** Postavi pitanja s kraja dokumenta. Odgovore zapiši u bilješke pod šifrom.
-6. **Kraj.** Zahvali. Provjeri da su u `data/study/` tri datoteke sudionika.
+6. **Kraj.** Zahvali. Launcher mora pisati "all three conditions done" za tu šifru.
 
 ## Što se govori sudioniku
 

@@ -159,3 +159,43 @@ def test_typing_trigger_also_starts_the_preview_frame() -> None:
     assert cmds[2].args == ["-m", "app.preview"]
     dwell = start_commands(Path("/d/x"), share_camera=False, mode="window", trigger="dwell")
     assert PREVIEW not in [c.label for c in dwell]
+
+
+def test_study_order_follows_the_protocol() -> None:
+    from okom.commands import study_order
+
+    assert study_order("P01") == ["mouse", "dwell", "typing"]
+    assert study_order("P03") == ["dwell", "mouse", "typing"]
+    assert study_order("P06") == ["typing", "dwell", "mouse"]
+    assert study_order("P07") == study_order("P01")  # the six orders repeat
+
+
+def test_next_condition_skips_what_is_done(tmp_path) -> None:
+    from okom.commands import next_condition
+
+    assert next_condition("P03", tmp_path) == "dwell"
+    (tmp_path / "P03_dwell_20261210-100000.csv").write_text("")
+    (tmp_path / "P13_mouse_20261210-100000.csv").write_text("")  # another participant
+    assert next_condition("P03", tmp_path) == "mouse"
+    (tmp_path / "P03_mouse_20261210-110000.csv").write_text("")
+    (tmp_path / "P03_typing_20261210-120000.csv").write_text("")
+    assert next_condition("P03", tmp_path) is None
+
+
+def test_study_commands_per_condition() -> None:
+    import pytest
+
+    from okom.commands import PREVIEW, TASK, study_commands
+
+    mouse = study_commands("P01", "mouse", "side", None)
+    assert [c.label for c in mouse] == [TASK]  # OKOM off
+    expected = ["--participant", "P01", "--condition", "mouse", "--layout", "side"]
+    assert mouse[0].args[-6:] == expected
+    dwell = study_commands("P01", "dwell", "screens", Path("/cal/p01"))
+    assert [c.label for c in dwell] == ["app", "gaze", TASK]
+    assert dwell[0].args[-4:] == ["--mode", "window", "--trigger", "dwell"]
+    assert dwell[1].args[-2:] == ["--recording", "/cal/p01"]
+    typing = study_commands("P01", "typing", "side", Path("/cal/p01"))
+    assert [c.label for c in typing] == ["app", "gaze", PREVIEW, TASK]
+    with pytest.raises(ValueError, match="calibration"):
+        study_commands("P01", "typing", "side", None)

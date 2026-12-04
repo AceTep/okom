@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from eval.task import STUDY_DIR
 from gaze.selection import CALIBRATION_DIR, choose, read_recordings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -169,3 +170,64 @@ def known_conditions(data_dir: Path = CALIBRATION_DIR) -> list[str]:
             if CONDITION_RE.fullmatch(condition) and (path / "meta.json").exists():
                 recorded.add(condition)
     return list(PRESET_CONDITIONS) + sorted(recorded - set(PRESET_CONDITIONS))
+
+
+# ---- user study (docs/korisnicki-test/protokol.md) ------------------------
+
+TASK = "task"
+PARTICIPANT_RE = re.compile(r"[A-Za-z]{1,4}[0-9]{1,4}")
+# The six orders of the three conditions, A = mouse, B = dwell, C = typing:
+# participant 1 gets the first, 2 the second, ..., 7 the first again.
+_ORDERS = ("ABC", "ACB", "BAC", "BCA", "CAB", "CBA")
+_LETTERS = {"A": "mouse", "B": "dwell", "C": "typing"}
+
+
+def study_order(participant: str) -> list[str]:
+    """Conditions in the order the protocol gives this participant (by the number in the code)."""
+    number = int(re.sub(r"\D", "", participant) or "1")
+    return [_LETTERS[c] for c in _ORDERS[(number - 1) % len(_ORDERS)]]
+
+
+def done_conditions(participant: str, study_dir: Path = STUDY_DIR) -> set[str]:
+    """Conditions with a saved result for this participant."""
+    return {p.stem.split("_")[1] for p in study_dir.glob(f"{participant}_*_*.csv")}
+
+
+def next_condition(participant: str, study_dir: Path = STUDY_DIR) -> str | None:
+    """The first condition of the participant's order without a result yet; None when all done."""
+    done = done_conditions(participant, study_dir)
+    return next((c for c in study_order(participant) if c not in done), None)
+
+
+def calibration_condition(participant: str) -> str:
+    """The calibration label for a participant: their code in lower case (P01 -> p01)."""
+    return participant.lower()
+
+
+def study_commands(
+    participant: str,
+    condition: str,
+    layout: str,
+    recording: Path | None,
+    share_camera: bool = False,
+) -> list[Command]:
+    """Everything one condition needs, the task last.
+
+    mouse: the task alone (OKOM off). dwell / typing: OKOM in window mode with
+    that trigger, trained on the participant's calibration, then the task."""
+    task = python_module(
+        TASK,
+        "eval.task",
+        "--participant",
+        participant,
+        "--condition",
+        condition,
+        "--layout",
+        layout,
+    )
+    if condition == "mouse":
+        return [task]
+    if recording is None:
+        raise ValueError(f"{condition} needs the participant's calibration")
+    trigger = "typing" if condition == "typing" else "dwell"
+    return [*start_commands(recording, share_camera, mode="window", trigger=trigger), task]
