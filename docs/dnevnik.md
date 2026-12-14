@@ -797,6 +797,26 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 
 191 test prolazi. Modeli s brzom kalibracijom uče se bez greške i na pravim snimkama.
 
+### Pauza kad nije jasno tko je korisnik (više lica u kadru)
+
+**Problem:** MediaPipe traži do 2 lica, a `gaze` računa pogled iz većeg, tj. bližeg kameri. Kad netko sjedne pokraj korisnika ili se nagne do ekrana, lica su slične veličine. "Veće" lice tada može skakati s jednog na drugo, pa fokus ode kamo gleda netko drugi.
+
+**Pravilo:** ako je drugo lice barem `users.other_face_ratio` (60 %) veličine najbližeg, mjereno razmakom zjenica, ne zna se tko je korisnik. `gaze` tada šalje `screen: null`, `conf: 0` (lice je tu, ali nema procjene). `app/` takve poruke već preskače, pa se fokus ne mijenja ni dwellom ni tipkanjem, a protokol i `app/` ostaju isti. Pauza traje još `hold_s` (0,5 s) nakon što drugo lice nestane, jer MediaPipe zna drugo lice izgubiti na jednu sliku. Početak i kraj pauze zapisuju se u log jednom, a statusni redak broji pauzirane slike (`paused`).
+
+**Zašto omjer veličine, a ne "bilo koje drugo lice":** osoba daleko iza korisnika ili fotografija na zidu imaju puno manje lice. Korisnik je tad i dalje jasno najbliži, a pauza na svako lice mogla bi trajati stalno.
+
+**Prekidač:** `users.pause_when_unclear` (pravilo za robusnost: mjeriti s pauzom i bez nje).
+
+**Ograničenje:** pauza ne prepoznaje *tko* je korisnik. Ako on ode, a netko sjedne na njegovo mjesto, sustav nastavlja s pogledom te osobe. Pravo prepoznavanje lica nije u scopeu (teška ovisnost, biometrijski podatak). Lagani "potpis lica" iz MediaPipe točaka planiran je kao eksperiment, ako se na drugoj osobi pokaže da je pouzdan.
+
+**Provjereno:** testovi s lažnim licima (bliski kolega, daleka osoba, tri lica), "rep" pauze, logiranje jednom, i da pauzirana poruka nikad ne pomiče fokus. Uživo dok je korisnik sam u kadru: nema pauze, 29,9 FPS. S dva lica tek treba isprobati. 194 testa prolaze.
+
+**Proba uživo s dvije osobe (14.12., Mateo i druga osoba, način prozora):**
+- Druga osoba sjedne pokraj korisnika, otprilike jednako blizu kameri: `gaze paused`. Kad ode: `gaze resumed`. Dok je sjedila pokraj, fokus se nijednom nije pomaknuo.
+- Dok je sjedila pokraj, pauza je nekoliko puta popustila na 1–4 s (MediaPipe na trenutak izgubi drugo lice ili je ono, kad se okrene, ispod 60 %). Tada `gaze` šalje pogled bližeg lica, tj. korisnika, pa to ne šteti.
+- Osoba koja stoji iza korisnika izazvala je dvije kratke pauze (1 i 3 s) dok je bila bliže. Daleko iza MediaPipe njeno lice ne nalazi ili je premalo, pa pauze nema.
+- S dva lica kamera drži 30 FPS, a MediaPipe treba 13–18 ms po slici (sam korisnik: 12–14 ms).
+
 ### Alat za korisnički test: zadatak, izvještaj i dokumenti
 
 **Zadatak** (`python -m eval.task --participant P01 --condition mouse|dwell|typing`) ima dva prozora, lijevi i desni: jedan pokraj drugog, ili po jedan na svakom ekranu (`--layout screens`). Svaki pokus prikaže kratku riječ u jednom prozoru, a u drugom strelicu prema njemu. Sudionik prebaci fokus metodom koja se testira i upiše riječ. Prve 3 riječi su vježba, slijedi jasna pauza s odbrojavanjem, pa 20 pravih. Oko četvrtine pokusa ostaje u istom prozoru, pa je svako prebacivanje u njima sigurno neželjeno.
