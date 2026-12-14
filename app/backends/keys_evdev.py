@@ -64,7 +64,7 @@ class EvdevKeyGate(KeyGate):
         self._stopping = threading.Event()
         self._grabbed = False
 
-    def start(self, on_press: Callable[[float], None]) -> None:
+    def start(self, on_press: Callable[[float], None], on_repeat: Callable[[float], None]) -> None:
         evdev = _evdev()
         paths = [p for p in sorted(os.listdir("/dev/input")) if p.startswith("event")]
         readable = [f"/dev/input/{p}" for p in paths if os.access(f"/dev/input/{p}", os.R_OK)]
@@ -93,7 +93,7 @@ class EvdevKeyGate(KeyGate):
         self._grabbed = True
         log.info("keyboard gate on: %s", ", ".join(d.name for d in self._devices))
         self._thread = threading.Thread(
-            target=self._run, args=(on_press, evdev.ecodes), name="key-gate", daemon=True
+            target=self._run, args=(on_press, on_repeat, evdev.ecodes), name="key-gate", daemon=True
         )
         self._thread.start()
 
@@ -105,7 +105,12 @@ class EvdevKeyGate(KeyGate):
                 raise KeyGateError("a key stays pressed; release all keys and start again")
             time.sleep(0.02)
 
-    def _run(self, on_press: Callable[[float], None], ecodes) -> None:
+    def _run(
+        self,
+        on_press: Callable[[float], None],
+        on_repeat: Callable[[float], None],
+        ecodes,
+    ) -> None:
         sel = selectors.DefaultSelector()
         for dev in self._devices:
             sel.register(dev, selectors.EVENT_READ)
@@ -114,7 +119,9 @@ class EvdevKeyGate(KeyGate):
                 for key, _ in sel.select(timeout=0.2):
                     for ev in key.fileobj.read():
                         if ev.type == ecodes.EV_KEY and ev.value == 1:
-                            on_press(time.time())  # may hold this press for a moment
+                            on_press(ev.timestamp())  # may hold this press for a moment
+                        elif ev.type == ecodes.EV_KEY and ev.value == 2:
+                            on_repeat(ev.timestamp())  # autorepeat: forwarded unchanged below
                         self._ui.write_event(ev)
         except Exception as exc:  # never keep a keyboard grabbed after an error
             if not self._stopping.is_set():

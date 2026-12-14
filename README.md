@@ -69,7 +69,7 @@ python -m app.main                              # terminal 1: aplikacija
 python -m gaze.main --condition normal          # terminal 2: kamera
 ```
 
-Pogledaj drugi ekran i zadrži pogled oko pola sekunde. Fokus prelazi na gornji prozor na tom ekranu. S `python -m app.main --mode window` fokus dobiva prozor u koji gledaš, uz mrtvu zonu uz rubove između prozora (`target` u `app/config.yaml`). Na KDE-u su dok `app.main` radi svi ostali prozori zatamnjeni, da se vidi koji ima fokus.
+Pogledaj drugi ekran i zadrži pogled četvrt sekunde. Fokus prelazi na gornji prozor na tom ekranu. S `python -m app.main --mode window` fokus dobiva prozor u koji gledaš, uz mrtvu zonu uz rubove između prozora (`target` u `app/config.yaml`). Na KDE-u su dok `app.main` radi svi ostali prozori zatamnjeni, da se vidi koji ima fokus.
 
 Ako OBS istovremeno koristi kameru, pokreni `gaze` kroz PipeWire: `pw-v4l2 python -m gaze.main --condition normal` (paket `pipewire-v4l2`).
 
@@ -80,7 +80,7 @@ python -m app.main        # aplikacija
 python -m app.mock_gaze   # lažni pogled
 ```
 
-Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na gornji prozor na tom ekranu.
+Pomakni miš na drugi ekran i zadrži ga tamo četvrt sekunde. Fokus prelazi na gornji prozor na tom ekranu.
 
 **Točka pogleda** (dok `gaze.main` radi): `python -m gaze.monitor` crta točku preko ekrana. Klikovi i tipkanje prolaze kroz nju, a ne uzima fokus. S `--csv` sprema i sve poruke u `data/gaze/`.
 

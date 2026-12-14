@@ -208,7 +208,7 @@ def run_typing_mode(
             continue
         if target is not None:
             typing.titles[target.id] = target.title
-        typing.trigger.set_active(lists.active_id())
+        typing.trigger.set_active(lists.active_id(), msg.t)
         typing.trigger.gaze(msg.t, target.id if target else None)
         if typing.preview is not None:
             typing.preview.update(preview_rect(typing.trigger, lists, msg.t), time.monotonic())
@@ -239,7 +239,9 @@ class Typing:
 
 def start_typing(config: AppConfig) -> Typing | None:
     """The keyboard gate with its own backend; None, with the reason logged, if not possible."""
-    typing = Typing(TypingTrigger(config.typing), create_key_gate(), create_backend())
+    typing = Typing(
+        TypingTrigger(config.typing, config.target.settle_s), create_key_gate(), create_backend()
+    )
     if config.typing.preview:
         typing.preview = PreviewSender(config.udp.host, config.typing.preview_port)
 
@@ -250,10 +252,12 @@ def start_typing(config: AppConfig) -> Typing | None:
         return ok
 
     def on_press(now: float) -> None:
-        hold_and_switch(typing.trigger, now, switch, config.typing.hold_max_s)
+        hold_and_switch(
+            typing.trigger, now, switch, config.typing.settle_hold_s, config.typing.hold_max_s
+        )
 
     try:
-        typing.gate.start(on_press)
+        typing.gate.start(on_press, typing.trigger.on_key_repeat)
     except KeyGateError as exc:
         log.error("typing trigger not available: %s. Switching by dwell instead.", exc)
         typing.focus_backend.close()

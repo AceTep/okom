@@ -46,8 +46,10 @@ class TargetConfig:
 @dataclass(frozen=True, slots=True)
 class TypingConfig:
     pause_s: float
+    late_look_s: float
     look_s: float
     fresh_s: float
+    settle_hold_s: float
     hold_max_s: float
     preview: bool
     preview_port: int
