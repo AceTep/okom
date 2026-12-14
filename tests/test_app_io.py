@@ -20,7 +20,10 @@ SCREENS = [
 def test_default_config_loads() -> None:
     cfg = load_config(DEFAULT_PATH)
     assert cfg.udp.port == 5555
-    assert cfg.decision.dwell_s == pytest.approx(0.4)
+    assert cfg.decision.dwell_s == pytest.approx(0.25)
+    assert cfg.typing.pause_s == pytest.approx(0.5)
+    assert cfg.typing.late_look_s == pytest.approx(1.0)
+    assert cfg.typing.settle_hold_s == pytest.approx(0.3)
 
 
 def test_config_rejects_unknown_key(tmp_path) -> None:

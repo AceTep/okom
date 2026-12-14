@@ -941,3 +941,63 @@ Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastrese
 Pri dobrom svjetlu CLAHE ne pomaže, a drhtanje je malo veće (pojačan šum). To se i očekivalo, pa ostaje isključen.
 
 **Sljedeće (ponedjeljak):** isto mjerenje pri slabom svjetlu i sa svjetlom sa strane, pa kalibracije u tim uvjetima s CLAHE-om i bez (uvjeti `dim` i `side-light`), za točnost ekrana i točke. Ovisno o rezultatu: CLAHE ostaje isključen, postaje zadan ili se uključuje samo kad je slika tamna.
+
+### Mjerenja u Rijeci, generalna proba korisničkog testa i popravak typing triggera (14.12.)
+
+**Usporedba modela za ekran (dva ekrana jedan iznad drugog, dvije kalibracije 5×5 u razmaku od par minuta):** unutar kalibracije prag na pitchu 100 %. Kad se model nauči na jednoj kalibraciji i testira na drugoj:
+
+| model | prosjek | najgori par |
+| --- | --- | --- |
+| logreg [glava + oči + kapci] | 99,3 % | 98,6 % |
+| logreg [glava + oči] | 98,9 % | 98,1 % |
+| MLP [glava + oči] | 98,4 % | 98,2 % |
+| prag na pitchu (zadano) | 97,6 % | 95,2 % |
+| logreg [+ položaj glave u slici] | 75,9 % | 61,5 % |
+
+Unutar istog dana oči malo pomažu. Između različitih dana (mjerenje 4.12.) bolji je bio prag, pa on ostaje zadan. Da se to razriješi, trebaju kalibracije iz više dana na istom rasporedu. Položaj glave u slici opet je najgori između snimanja.
+
+**CLAHE pri slabom i bočnom svjetlu** (`gaze.clahe_probe`, 20 s, oko 600 slika):
+
+| svjetlo | lice nađeno bez / s CLAHE | drhtanje nagiba bez / s | drhtanje šarenice bez / s | ms po slici bez / s |
+| --- | --- | --- | --- | --- |
+| normalno | 100 % / 100 % | 0,48° / 0,51° | 0,73 % / 0,84 % | 11,5 / 15,2 |
+| prigušeno | 0 % / 70 % | – / 2,53° | – / 1,45 % | 2,7 / 15,2 |
+| bočno | 98,5 % / 99,7 % | 1,70° / 2,07° | 2,77 % / 2,14 % | 11,0 / 15,3 |
+
+Pri prigušenom svjetlu bez CLAHE-a MediaPipe ne nalazi lice ni na jednoj slici, a s CLAHE-om ga nalazi na 70 % slika, uz 5 puta veće drhtanje nego po danu. Pri normalnom i bočnom svjetlu nema jasne koristi. CLAHE ostaje isključen, a uključuje se u mraku. Ideja za dalje: uključiti ga samo kad se lice izgubi.
+
+**Generalna proba korisničkog testa (Mateo, šifra T02, sva tri uvjeta):**
+
+| uvjet | do fokusa | po riječi | krivih slova po riječi | neželjenih prebacivanja u minuti |
+| --- | --- | --- | --- | --- |
+| miš | 0,61 s | 1,65 s | 0 | 0 |
+| dwell | 0,96 s | 1,84 s | 0,55 | 1,55 |
+| typing | 1,04 s | 1,67 s | 1,45 | 0 |
+
+Probni rezultati (T01, T02) premješteni su u `data/study/proba/`, da se ne miješaju s pravim sudionicima u `eval.study_report`.
+
+**Dwell je bio prespor:** korisnik krene tipkati prije nego što se fokus prebaci (0,55 slova po riječi u krivom prozoru). `decision.dwell_s` je zato smanjen s 0,4 na 0,25 s. Cijena može biti više neželjenih prebacivanja, pa se to ponovno mjeri.
+
+**Typing trigger, greška:** u 19 od 23 riječi prebacivanje je savršeno (fokus 3 ms prije prvog slova), a u 4 riječi u krivi prozor ode 5–12 slova. Uzroci:
+1. Fokus se prebacuje samo na prvu tipku nakon `pause_s` (1,0 s) bez tipkanja. U zadatku se nova riječ pojavi 0,5 s nakon zadnjeg slova, a korisnik krene odmah, pa tipka često nije "početak tipkanja".
+2. Zaključavanje: ako tipkanje krene prije nego što je pogled 0,3 s na prozoru (prije naznake okvirom), cilja nema. Svaka sljedeća tipka, i Backspace kojim se brišu kriva slova, produžuje isto tipkanje, pa se fokus ne prebaci dok korisnik slučajno ne stane na 1 s. Korisnik to doživi kao "više se ne može prebaciti, moram mišem".
+
+**Popravak:**
+- `typing.pause_s` 1,0 → 0,5 s.
+- **Neriješeno tipkanje:** tipkanje koje je krenulo bez cilja ostaje otvoreno `typing.late_look_s` (1,0 s). Prva tipka kad pogled sjedne na drugi prozor prebaci fokus, i to najviše jednom po tipkanju. Tipkanje koje je krenulo dok korisnik gleda prozor s fokusom i dalje se ne prekida pogledom, pa zaštita od Midas toucha ostaje.
+- **Prva tipka čeka pogled:** ako pogled upravo sjeda na drugi prozor, prva tipka tipkanja čeka najviše `typing.settle_hold_s` (0,3 s) da postane stabilan, a zatim prebacivanje ima svojih `hold_max_s`. Ostale tipke se ne zadržavaju.
+- Tipke dobivaju vrijeme pritiska iz evdev događaja, a ne vrijeme obrade, pa tipke koje čekaju iza zadržane ne mijenjaju mjerenje pauze. Držanje tipke (autorepeat) računa se kao tipkanje, ali nikad ne prebacuje.
+- Nakon vlastitog prebacivanja aplikacija vjeruje svom novom aktivnom prozoru dok ga popis prozora ne potvrdi, najviše `target.settle_s`, isto kao u načinu prozora.
+
+**Postupak:** popravak je napisan prema preciznom opisu, zatim ga je pregledao neovisni review. Review je našao tri prave greške u zadržavanju tipke: zajednički budžet za čekanje pogleda i prebacivanja, zadržavanje svake tipke umjesto prve, i utrku između dvije provjere. Sve su popravljene prije commita.
+
+**Provjereno:** 13 novih ili izmijenjenih testova za typing trigger (neriješeno tipkanje, zaštita od Midas toucha, istek nakon `late_look_s`, zadržavanje samo prve tipke, odvojeni budžeti, utrka, autorepeat, zastarjeli popis prozora). 235 testova prolazi. Uživo tek treba isprobati.
+
+**Proba uživo nakon popravka (T03, Mateo):**
+
+| uvjet | do fokusa | po riječi | krivih slova po riječi | neželjenih prebacivanja u minuti |
+| --- | --- | --- | --- | --- |
+| dwell (0,25 s) | 0,73 s (prije 0,96) | 1,69 s (prije 1,84) | 0,45 (prije 0,55) | 0 (prije 1,55) |
+| typing | 0,81 s (prije 1,04) | 1,23 s (prije 1,67) | 0,35 (prije 1,45) | 0 (prije 0) |
+
+Typing je sad brži po riječi i od miša u probi (1,65 s). Ostale su 2 od 23 riječi s 6–7 krivih slova, obje u lijevom prozoru: pogled nije stigao postati stabilan na lijevom prozoru unutar `late_look_s`. Kod dwella su sva kriva slova također u lijevom prozoru. Ostatak je dakle točnost pogleda prema lijevom prozoru, a ne logika okidača. Jedan sudionik, koji je zadatak već radio, pa su brojke samo orijentacijske.

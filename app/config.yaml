@@ -5,7 +5,7 @@ udp:
   port: 5555
 
 decision:
-  dwell_s: 0.4      # gaze must stay on a new screen this long before switching
+  dwell_s: 0.25     # gaze must stay on a new screen this long before switching
   cooldown_s: 0.8   # no new switch this soon after the previous one
   min_conf: 0.6     # samples below this confidence are ignored
   max_gap_s: 0.5    # a longer gap between usable samples restarts the dwell
@@ -21,9 +21,13 @@ target:
                       # typing: switch on the first key after a pause in typing (see typing:)
 
 typing:               # trigger: typing. Linux needs the user in group "input" and /dev/uinput
-  pause_s: 1.0        # a key press this long after the previous one starts typing anew
+  pause_s: 0.5        # a key press this long after the previous one starts typing anew
+  late_look_s: 1.0    # a burst of typing that started with no window looked at long enough
+                      # still moves focus once if the gaze settles on a window within this long
   look_s: 0.3         # look at a window at least this long for it to be the target
   fresh_s: 0.5        # no gaze sample for this long (face lost): no target, keys pass through
+  settle_hold_s: 0.3  # the first key waits at most this long for the gaze to settle on a window;
+                      # the focus switch then gets hold_max_s on top
   hold_max_s: 0.3     # the first key waits for the focus switch at most this long
   preview: true       # frame the window that typing would move focus to (app.preview)
   preview_port: 5557  # app.main tells app.preview where to draw the frame

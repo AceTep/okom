@@ -18,7 +18,7 @@
 | Oznaka | Uvjet | Kako se prebacuje fokus |
 | --- | --- | --- |
 | A | `mouse` | klik mišem u prozor |
-| B | `dwell` | pogled na prozor ~0,4 s |
+| B | `dwell` | pogled na prozor ~0,25 s |
 | C | `typing` | pogled na prozor, pa početak tipkanja |
 
 Da redoslijed (umor, uvježbanost) ne utječe na rezultat, svaki sudionik ima drugi redoslijed:
@@ -52,7 +52,7 @@ Da redoslijed (umor, uvježbanost) ne utječe na rezultat, svaki sudionik ima dr
 
 **Uvjet A (miš):** "Prebacuješ se klikom miša u prozor."
 
-**Uvjet B (dwell):** "Ne koristiš miš. Samo pogledaj prozor s riječi i zadrži pogled oko pola sekunde, pa će se fokus prebaciti sam. Zatim tipkaj."
+**Uvjet B (dwell):** "Ne koristiš miš. Samo pogledaj prozor s riječi i zadrži pogled na trenutak (četvrt sekunde), pa će se fokus prebaciti sam. Zatim tipkaj."
 
 **Uvjet C (tipkanje):** "Ne koristiš miš. Pogledaj prozor s riječi i jednostavno počni tipkati. Prvo slovo će otići u prozor koji gledaš."
 

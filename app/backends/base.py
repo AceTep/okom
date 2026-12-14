@@ -115,7 +115,8 @@ class KeyGateError(RuntimeError):
 
 
 class KeyGate(ABC):
-    """Passes every key on, after on_press(time) for each press, which may hold it briefly.
+    """Passes every key on, after on_press(time) for each press, which may hold it briefly,
+    and on_repeat(time) for each autorepeat of a held key (no hold).
 
     Used by the typing trigger (app/typing.py). Reports only when a key is
     pressed, never which key.
@@ -124,7 +125,7 @@ class KeyGate(ABC):
     failed: str | None = None  # set when the gate stopped on an error (keyboard released)
 
     @abstractmethod
-    def start(self, on_press: Callable[[float], None]) -> None:
+    def start(self, on_press: Callable[[float], None], on_repeat: Callable[[float], None]) -> None:
         """Take over the keyboards; raises KeyGateError with advice if it cannot."""
 
     @abstractmethod
