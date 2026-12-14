@@ -35,10 +35,11 @@ log = logging.getLogger("eval.screen_accuracy")
 
 
 def candidates():
+    named = {names: name for name, names in FEATURE_SETS.items()}
     for model, (factory, fixed) in MODELS.items():
-        sets = {"/".join(fixed): fixed} if fixed else FEATURE_SETS
+        sets = {named.get(fixed, "/".join(fixed)): fixed} if fixed else FEATURE_SETS
         for set_name, names in sets.items():
-            yield f"{model} [{set_name}]", factory, names
+            yield f"{model.split('+')[0]} [{set_name}]", factory, names
 
 
 def usable(rec, blink: float) -> bool:
@@ -58,7 +59,7 @@ def usable(rec, blink: float) -> bool:
     return True
 
 
-def per_recording(rec, blink: float) -> None:
+def per_recording(rec, blink: float, summary: dict[str, list[float]]) -> None:
     log.info("=== %s (condition %s)", rec.path.name, rec.condition)
     if not usable(rec, blink):
         return
@@ -67,6 +68,7 @@ def per_recording(rec, blink: float) -> None:
         data = build_dataset([rec], names, blink)
         pred = leave_one_point_out(data, factory)
         acc = float(np.mean(pred == data.screen))
+        summary.setdefault(label, []).append(acc)
         log.info("  %-36s %6.1f %%  (n=%d)", label, 100 * acc, len(pred))
         if best is None or acc > best[0]:
             best = (acc, label, data, pred)
@@ -85,17 +87,29 @@ def cross(recs, blink: float) -> None:
     recs = [r for r in recs if coverage_problem(build_dataset([r], HEAD, blink)) is None]
     if len(recs) < 2:
         return
-    log.info("=== train on one recording, test on another")
+    pairs = [(a, b) for a in recs for b in recs if a is not b and _screens(a) == _screens(b)]
+    if not pairs:
+        return
+    log.info("=== train on one recording, test on another (%d pairs, same screens)", len(pairs))
     for label, factory, names in candidates():
-        cells = []
-        for a in recs:
-            for b in recs:
-                if a is b:
-                    continue
-                train, test = build_dataset([a], names, blink), build_dataset([b], names, blink)
-                acc = float(np.mean(train_test(train, test, factory) == test.screen))
-                cells.append(f"{a.condition}->{b.condition} {100 * acc:5.1f} %")
-        log.info("  %-36s %s", label, " | ".join(cells))
+        accs = []
+        for a, b in pairs:
+            train, test = build_dataset([a], names, blink), build_dataset([b], names, blink)
+            accs.append(float(np.mean(train_test(train, test, factory) == test.screen)))
+        worst = int(np.argmin(accs))
+        a, b = pairs[worst]
+        log.info(
+            "  %-36s mean %5.1f %%   worst %5.1f %% (%s -> %s)",
+            label,
+            100 * np.mean(accs),
+            100 * accs[worst],
+            a.path.name,
+            b.path.name,
+        )
+
+
+def _screens(rec) -> list[str]:
+    return [s["name"] for s in rec.meta["screens"]]
 
 
 def main() -> None:
@@ -110,9 +124,14 @@ def main() -> None:
         )
     blink = load_config().features.blink_threshold
     recs = [load(p) for p in paths]
+    summary: dict[str, list[float]] = {}
     for rec in recs:
-        per_recording(rec, blink)
+        per_recording(rec, blink, summary)
     if len(recs) > 1:
+        log.info("=== within a recording, over %d recordings: mean and worst", len(recs))
+        for label, accs in sorted(summary.items(), key=lambda kv: -np.mean(kv[1])):
+            mean, worst = 100 * np.mean(accs), 100 * min(accs)
+            log.info("  %-36s mean %5.1f %%   worst %5.1f %%", label, mean, worst)
         cross(recs, blink)
 
 

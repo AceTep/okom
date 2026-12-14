@@ -58,7 +58,7 @@ Okruženje mora biti aktivno (`source .venv/bin/activate`) u svakom terminalu.
 python -m okom
 ```
 
-Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Quick calibrate**, **Start / Stop** i **Hide to tray**. **Quick calibrate** (5 točaka po ekranu, ~16 s) ispravlja postojeću kalibraciju za to kako danas sjediš; bez nje stara kalibracija daje 9–15 % krivih prozora, s njom 2–4 %. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš. Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
+Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Quick calibrate**, **Start / Stop** i **Hide to tray**. **Quick calibrate** (5 točaka po ekranu, ~16 s) ispravlja postojeću kalibraciju za to kako danas sjediš; bez nje stara kalibracija daje 9–15 % krivih prozora, s njom 2–4 %. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš, a **Switch when I start typing** prebacuje fokus tek na prvu tipku nakon pauze, u prozor u koji gledaš (narančasti okvir pokazuje koji će to biti) (na Linuxu traži grupu `input`: `sudo usermod -aG input $USER`, pa odjava). Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
 
 **Prebacivanje ekrana pogledom iz terminala**: prvo jednom kalibracija, zatim dva terminala:
 
@@ -90,6 +90,8 @@ Pomakni miš na drugi ekran i zadrži ga tamo oko pola sekunde. Fokus prelazi na
 python -m eval.screen_accuracy        # ekran: točnost na svim snimanjima iz data/calibration/
 python -m eval.point_accuracy         # točka: promašaj u pikselima, i između snimanja
 python -m eval.window_accuracy        # prozori: koliko često fokus ode u pravi prozor, po rasporedu
+python -m eval.task --participant P01 --condition dwell   # zadatak za korisnički test (ili launcher → User study)
+python -m eval.study_report           # rezultati korisničkog testa (data/study/)
 ```
 
 **Provjere:**
@@ -100,6 +102,7 @@ python -m app.backends.kde_wayland   # popis ekrana i prozora
 python -m gaze.camera                # otvara kameru i mjeri FPS, ne sprema slike
 python -m gaze.feature_probe         # značajke uživo u terminalu
 python -m gaze.feature_probe --compare  # prati točku po ekranima, usporedi značajke
+python -m gaze.clahe_probe           # pomaže li CLAHE (kontrast) pri ovom svjetlu
 pytest                               # testovi
 ruff check . && ruff format .        # lint i format
 ```

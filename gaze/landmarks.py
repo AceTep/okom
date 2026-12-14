@@ -24,6 +24,28 @@ log = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def to_rgb(bgr: np.ndarray, clahe=None) -> np.ndarray:
+    """The RGB image MediaPipe gets; with `clahe`, local contrast boosted on lightness only.
+
+    CLAHE (contrast limited adaptive histogram equalisation) stretches the
+    brightness range of each tile of the image on its own, so a face half in
+    shadow gets contrast on its dark side too; the limit keeps flat dark areas
+    from turning into noise. Colours are left alone (L channel of Lab only)."""
+    if clahe is None:
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    lab[:, :, 0] = clahe.apply(lab[:, :, 0])
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+
+def make_clahe(cfg: LandmarksConfig):
+    """The configured CLAHE, or None when it is off."""
+    if not cfg.clahe:
+        return None
+    tiles = (cfg.clahe_tiles, cfg.clahe_tiles)
+    return cv2.createCLAHE(clipLimit=cfg.clahe_clip, tileGridSize=tiles)
+
+
 class LandmarkDetector:
     def __init__(self, cfg: LandmarksConfig) -> None:
         model = Path(cfg.model_path)
@@ -56,10 +78,11 @@ class LandmarkDetector:
         else:
             self._landmarker = vision.FaceLandmarker.create_from_options(options)
         self._last_ms = -1
+        self._clahe = make_clahe(cfg)
 
     def detect(self, frame: Frame) -> list[Face]:
         h, w = frame.image.shape[:2]
-        rgb = cv2.cvtColor(frame.image, cv2.COLOR_BGR2RGB)
+        rgb = to_rgb(frame.image, self._clahe)
         # VIDEO mode needs strictly increasing timestamps.
         ms = max(int(frame.t * 1000), self._last_ms + 1)
         self._last_ms = ms

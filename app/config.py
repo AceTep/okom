@@ -25,6 +25,7 @@ class DecisionConfig:
 
 
 TARGET_MODES = ("screen", "window")
+TRIGGERS = ("dwell", "typing")
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +34,24 @@ class TargetConfig:
     dead_zone_px: float
     refresh_s: float
     settle_s: float
+    trigger: str
 
     def __post_init__(self) -> None:  # fail at start-up, not at the first gaze sample
         if self.mode not in TARGET_MODES:
             raise ValueError(f"target.mode must be one of {TARGET_MODES}, got {self.mode!r}")
+        if self.trigger not in TRIGGERS:
+            raise ValueError(f"target.trigger must be one of {TRIGGERS}, got {self.trigger!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class TypingConfig:
+    pause_s: float
+    look_s: float
+    fresh_s: float
+    hold_max_s: float
+    preview: bool
+    preview_port: int
+    preview_border_px: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +78,7 @@ class AppConfig:
     udp: UdpConfig
     decision: DecisionConfig
     target: TargetConfig
+    typing: TypingConfig
     highlight: HighlightConfig
     x11: X11Config
     mock_gaze: MockGazeConfig

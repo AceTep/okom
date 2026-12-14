@@ -16,6 +16,10 @@ landmarks:
   min_presence_confidence: 0.5
   min_tracking_confidence: 0.5
   quiet_native_logs: true         # hide MediaPipe's harmless C++ warnings while the model loads
+  clahe: false            # local contrast boost before MediaPipe (dim or side light); off until
+                          # measured (python -m gaze.clahe_probe); calibrate with the same setting
+  clahe_clip: 2.0         # contrast limit: higher = stronger, but more noise in dark areas
+  clahe_tiles: 8          # the image is split into clahe_tiles x clahe_tiles regions
 
 features:
   blink_threshold: 0.5            # eyeBlink blendshape at or above this = blinking

@@ -810,3 +810,147 @@ Pregled je našao 10 stvari. Sve su provjerene. Važne su dvije:
 **Ograničenje:** pauza ne prepoznaje *tko* je korisnik. Ako on ode, a netko sjedne na njegovo mjesto, sustav nastavlja s pogledom te osobe. Pravo prepoznavanje lica nije u scopeu (teška ovisnost, biometrijski podatak). Lagani "potpis lica" iz MediaPipe točaka planiran je kao eksperiment, ako se na drugoj osobi pokaže da je pouzdan.
 
 **Provjereno:** testovi s lažnim licima (bliski kolega, daleka osoba, tri lica), "rep" pauze, logiranje jednom, i da pauzirana poruka nikad ne pomiče fokus. Uživo dok je korisnik sam u kadru: nema pauze, 29,9 FPS. S dva lica tek treba isprobati. 194 testa prolaze.
+### Alat za korisnički test: zadatak, izvještaj i dokumenti
+
+**Zadatak** (`python -m eval.task --participant P01 --condition mouse|dwell|typing`) ima dva prozora, lijevi i desni: jedan pokraj drugog, ili po jedan na svakom ekranu (`--layout screens`). Svaki pokus prikaže kratku riječ u jednom prozoru, a u drugom strelicu prema njemu. Sudionik prebaci fokus metodom koja se testira i upiše riječ. Prve 3 riječi su vježba, slijedi jasna pauza s odbrojavanjem, pa 20 pravih. Oko četvrtine pokusa ostaje u istom prozoru, pa je svako prebacivanje u njima sigurno neželjeno.
+
+**Mjeri se po pokusu:**
+- vrijeme do fokusa u pravom prozoru;
+- vrijeme do prvog točnog slova i do kraja riječi;
+- slova u krivom prozoru (greške fokusa);
+- tipfeleri u pravom prozoru (greške tipkanja, odvojeno od fokusa);
+- neželjena prebacivanja.
+
+Sprema se samo to, u `data/study/<šifra>_<uvjet>_<vrijeme>.csv`. Upisani tekst se ne sprema, a šifra mora biti oblika `P01`, pa se ime odbija.
+
+**Izmjene nakon Mateove probe (mišem, 2 × 5 riječi):**
+- Točna slova su zelena, a krivo je crveno i mora se obrisati Backspaceom prije nastavka, kao u pravom tipkanju. Backspace bez crvenog slova briše zadnje zeleno.
+- Jasna pauza između vježbe i pravog testa ("Practice done – now comes the real test: 20 words", pa odbrojavanje), jer oznaka "practice" nije bila dovoljno uočljiva.
+- **Greška:** Backspace, Enter i strelice brojali su se kao tipfeleri (jedan tipfeler s ispravkom brojao se dvaput). Sad se broje samo slova.
+- **Greška u mjerenju:** klik tijekom pauze brojao se kao neželjeno prebacivanje zadnjeg pokusa, a sljedeći pokus je zato pokazivao vrijeme do fokusa 0,0 s. Sad se promjene fokusa između gotove riječi i sljedeće ne broje nikome. Pokus u kojem je fokus već bio u cilju, iako je trebalo prebacivanje, dobiva oznaku `prefocused`, a izvještaj ga izbacuje iz vremena prebacivanja.
+
+**Prvi podaci, miš (Mateo, nisu dio testa):** vrijeme do fokusa 0,4–1,6 s, riječ gotova za 1,2–2,9 s, nula slova u krivom prozoru.
+
+**Izvještaj** (`python -m eval.study_report`) daje jedan red po sudioniku i uvjetu, a zatim po uvjetu medijan preko sudionika, pa svaka osoba vrijedi jednako. Sadrži:
+- medijan vremena do fokusa, samo za pokuse u kojima je trebalo prebacivanje;
+- medijan vremena do riječi;
+- slova u krivom prozoru po pokusu;
+- neželjena prebacivanja po minuti pokusa.
+
+Vježba i nedovršeni pokusi se ne broje. Koriste se medijani, da jedan rastreseni pokus ne pomakne rezultat.
+
+**Dokumenti** (`docs/korisnicki-test/`):
+- protokol: tijek, tekst za sudionika, redoslijed uvjeta mijenjan po sudionicima kroz svih 6 permutacija, što ako nešto zapne, što se gdje bilježi;
+- SUS upitnik na hrvatskom, s bodovanjem;
+- obrazac informiranog pristanka: što se bilježi (bez slika i videa, bez upisanog teksta, pod šifrom), čuvanje do 28. 2. 2027., dobrovoljnost, odustajanje i brisanje.
+
+202 testa prolaze.
+### Usporedba modela za ekran: kNN i MLP
+
+**Pitanje:** jesu li fleksibilniji modeli bolji od jednog praga na nagibu glave? Uspoređeni su kNN (15 susjeda) i mali MLP (16 neurona), na glavi te na glavi i očima, uz postojeće modele (`eval.screen_accuracy`, 9 snimanja, ekrani jedan iznad drugog).
+
+| Model [značajke] | Unutar snimanja: prosjek / najgore | Između snimanja (72 para): prosjek / najgori par |
+| --- | --- | --- |
+| **prag [nagib]** (zadano) | 98,4 / 91,8 % | **98,1 / 86,1 %** |
+| logreg [glava] | 98,5 / 93,7 % | 94,2 / 63,7 % |
+| logreg [glava + oči] | 98,0 / 93,7 % | 94,3 / 69,0 % |
+| logreg [glava + oči + kapci] | 98,3 / 95,3 % | 93,9 / 62,5 % |
+| logreg [glava + oči + položaj] | 99,3 / 96,7 % | 74,0 / 42,9 % |
+| MLP [glava] | 97,5 / 91,4 % | 93,2 / 61,9 % |
+| MLP [glava + oči] | 97,0 / 92,0 % | 93,3 / 70,0 % |
+| kNN [glava] | 94,6 / 86,3 % | 92,1 / 63,9 % |
+| kNN [glava + oči] | 94,8 / 85,9 % | 92,2 / 68,2 % |
+
+**Zaključak:** zadani model ostaje **prag na nagibu glave**. Unutar snimanja svi modeli s glavom daju 95–99 %. Između snimanja jedan prag je jasno najbolji (98,1 %, a ostali 92–94 %) i najmanje se kvari u najgorem paru (86 %, a ostali 62–70 %). Fleksibilniji modeli (logreg s više značajki, MLP, kNN) više nauče posebnosti jednog snimanja, pa sljedeći dan griješe više. To je ista pojava kao kod položaja glave za točku (74 % između snimanja). Za rad: jednostavno i determinističko pobjeđuje, i to se vidi tek u testu između snimanja.
+
+**Alat:** `eval.screen_accuracy` sad na kraju ispisuje sažetak, prosjek i najgore po modelu, unutar i između snimanja, umjesto 72 para po modelu. Između snimanja uspoređuje samo snimanja s istim ekranima. Mjerenje traje oko 4 min (MLP). 192 testa prolaze.
+
+**Zašto ovisi o danu.** Između dva dana mijenja se ono što kamera vidi, iako se gledaju isti ekrani: kut ekrana laptopa (kamera je na njemu, pa nekoliko stupnjeva više ili manje pomakne sve kutove glave), način sjedenja (visina, udaljenost, zakrenutost tijela) i svjetlo (koliko točno MediaPipe nalazi oči). Isti pogled na monitor zato drugi dan daje malo pomaknute brojeve.
+
+**Zašto to više šteti fleksibilnim modelima.** Prag gleda samo nagib glave, a razlika u nagibu između monitora i laptopa je oko 15°. Dnevni pomak od nekoliko stupnjeva zato većinu pogleda ostavlja na pravoj strani granice. Modeli s više značajki (logreg, MLP, kNN) uče granicu i iz okreta, nagiba u stranu i očiju, pa nauče i slučajnosti dana kalibracije, npr. malo okrenutu glavu dok se gleda gore. Te slučajnosti drugi dan ne vrijede. kNN uspoređuje s najbližim slikama iz kalibracije, koje su nakon pomaka često s krivog ekrana. MLP crta granicu tijesno oko podataka iz kalibracije, a pomaknuti podaci padaju tamo gdje ništa nije naučio.
+
+**Što je dokazano, a što je objašnjenje.** Dokazano je da su fleksibilni modeli lošiji između snimanja (tablica gore), a isti obrazac vrijedi i za položaj glave kod točke. Objašnjenje se slaže sa svim mjerenjima, ali nije zasebno provjereno. Provjera bi bila MLP samo na nagibu glave: ako je jednako dobar kao prag, krive su dodatne značajke, a ne vrsta modela.
+
+**Što se koristi:** prag na nagibu (ili okretu, kod ekrana jedan pokraj drugog), uz pouzdanost po udaljenosti od praga. Preostali dnevni pomak ne ispravlja složeniji model, nego brza kalibracija (16 s), nakon koje se prag nauči na staroj i novoj snimci zajedno. Ista logika vrijedi za točku unutar ekrana, gdje se koristi linearni ridge izabran po testu između snimanja.
+### Način "prebaci kad počnem tipkati"
+
+**Cilj:** fokus se ne prebacuje sam od sebe nakon dwella, nego tek kad korisnik počne tipkati, i to u prozor u koji gleda. To je rješenje Midas touch problema: pogled na drugi prozor ništa ne mijenja dok se ne počne tipkati.
+
+**Odluke (s Mateom)**
+- **Bez prečica.** Okidač je bilo koja tipka.
+- **Samo prva tipka nakon pauze** (`typing.pause_s`, 1 s). Unutar tipkanja fokus se nikad ne miče. Inače bi pogled na dokumentaciju usred pisanja poslao iduće slovo u dokumentaciju.
+- **Prva tipka ne smije otići u stari prozor.** Compositor tipku šalje odmah, a OKOM prebaci fokus tek ~20 ms kasnije. Zato OKOM preuzima tipkovnicu: na Linuxu `evdev` grab fizičkih tipkovnica, a sve tipke odmah idu dalje kroz virtualnu tipkovnicu (`/dev/uinput`). Samo prvu tipku nakon pauze zadrži dok se fokus ne prebaci, najdulje `hold_max_s` (0,3 s). Tipke pritisnute u međuvremenu čekaju u međuspremniku kernela, pa im se redoslijed ne mijenja.
+- **Cilj:** prozor koji se gleda barem `look_s` (0,3 s), uz pogled ne stariji od `fresh_s` (0,5 s). U načinu po ekranu cilj je aktivni prozor tog ekrana ako ga ima (ručni Alt+Tab se ne poništava), inače gornji.
+- Bilježi se samo **trenutak** pritiska, nikad koja je tipka.
+
+**Sigurnost**
+- Tipkovnica se preuzima tek kad nijedna tipka nije pritisnuta. Inače compositor ne bi vidio otpuštanje (npr. Entera kojim je app pokrenut) i tipka bi se ponavljala.
+- Svaka greška u niti za tipke odmah vraća tipkovnicu, a app nastavlja s dwellom.
+- Ako se proces sruši ili bude ubijen, kernel sam vraća tipkovnicu.
+- Rizik koji ostaje: ako se proces zamrzne, tipkovnica ne radi dok se ne ugasi. Miš i dalje radi, pa **Stop** u launcheru ili zatvaranje prozora rješava stvar (SIGTERM, a nakon 5 s SIGKILL).
+
+**Dozvole:** čitanje tipkovnice traži grupu `input` (`sudo usermod -aG input $USER`, pa odjava). Time svaki program tog korisnika može čitati tipkovnicu, što je poznata cijena za privatnost. Pisanje u `/dev/uinput` Fedora daje prijavljenom korisniku. Bez dozvole app javlja točne korake i radi s dwellom.
+
+**Izvedba:** `app/typing.py` (logika, testirana), `app/backends/keys_evdev.py` (Linux), `KeyGate` u `app/backends/base.py`. Postavke su `target.trigger: dwell | typing` i `typing:`, a u launcheru kvačica **Switch when I start typing** (`app.main --trigger typing`). Windows još nije napravljen (low-level hook tipkovnice). Nova ovisnost je `evdev` (samo Linux).
+
+**Provjereno:** testovi za "gledanje", prvu tipku nakon pauze, zadržavanje tipke (i da nikad ne čeka dulje od `hold_max_s`), cilj u načinu po ekranu, petlju s lažnim backendom i povratak na dwell bez dozvola. Na stvarnom sustavu: bez grupe `input` app ispravno javlja što treba i radi s dwellom. Samo preuzimanje tipkovnice još nije isprobano, jer treba grupu `input`. 200 testova prolazi.
+
+**Proba uživo (Mateo, 4.12.):**
+- Radi: 5 prebacivanja na prvu tipku nakon pauze, svako `ok`.
+- Usput pronađena greška: preuzet je i miš **Logitech MX Master 3**, jer se njegov uređaj predstavlja s tipkama slova (za dodatne gumbe) uz pomake i klik. Pokreti miša su tako cijelo vrijeme išli kroz OKOM, pa bi zamrznuti OKOM uzeo i miš, a miš je jedini izlaz.
+- **Popravak:** uređaj koji pomiče pokazivač (`EV_REL`, `EV_ABS`, `BTN_LEFT` ili `BTN_TOUCH`) nikad se ne preuzima (`is_keyboard`). Provjereno na stvarnim uređajima: preuzima se samo tipkovnica laptopa. Dodatni gumbi miša idu izravno, mimo OKOM-a, pa ne pokreću prebacivanje.
+
+### Naznaka prozora u koji će otići tipkanje (okvir)
+
+**Problem:** u načinu s tipkanjem fokus se ne mijenja dok se ne počne tipkati, pa korisnik ne vidi kamo će otići prvo slovo. To je povratna informacija koja nedostaje, a tema kolegija je baš interakcija.
+
+**Rješenje:** tanki narančasti okvir oko prozora koji bi dobio fokus kad se počne tipkati, `app/preview.py` (`python -m app.preview`). Okvira nema dok se gleda prozor koji već ima fokus, dok pogled nije stabilan (`typing.look_s`) i kad nema lica (`typing.fresh_s`). Logika je u `TypingTrigger.preview()`, istoj kao za prvu tipku, pa okvir i tipkanje ne mogu pokazati različito.
+
+**Izvedba**
+- `app.main` (petlja s tipkanjem) šalje pravokutnik ciljnog prozora preko UDP-a (`typing.preview_port`, 5557) samo kad se promijeni, i još jednom svakih 1 s, za okvir pokrenut kasnije. Pri gašenju šalje "ništa", da okvir ne ostane.
+- `app.preview` crta okvir u prozirnom X11 override-redirect prozoru, istom tehnikom kao točka pogleda: uvijek je na vrhu, ne prima klikove ni fokus i `app/` ga ne vidi kao prozor.
+- Funkcija koja bira X11 za takve prozore premještena je iz `gaze/monitor.py` u `shared/overlay.py`. `app/` je sad koristi bez ovisnosti o `gaze/`.
+- Launcher uz **Switch when I start typing** pokreće i `app.preview` kao neobavezan pomoćni proces: ako se ugasi, ostalo radi dalje. Prekidač je `typing.preview`.
+
+**Odbačeno:** KDE-ov efekt "Highlight Window" (onaj kod prelaska mišem preko trake zadataka) zatamni cijeli ekran oko prozora. Pri svakom pogledu to bi bljesnulo, a okvir je diskretan.
+
+**Provjereno:** testovi (okvir samo dok cilj nema fokus, poruke, slanje samo promjena, čišćenje pri gašenju, launcher). Uživo, sam okvir: pravokutnik poslan na poznato mjesto ima narančaste rubne piksele (233, 105, 56), nakon "ništa" okvir nestaje, KDE backend ga ne vidi, a SIGTERM ga uredno gasi. S cijelim tokom (Mateo, 4.12.): radi. Preuzeta je samo tipkovnica laptopa, a bilo je 3 prebacivanja na prvu tipku. 203 testa prolaze.
+
+### Korisnički test u launcheru (profili sudionika)
+
+**Cilj:** voditelj testa ne treba pamtiti naredbe, redoslijed uvjeta ni što koji uvjet pokreće.
+
+**Launcher → User study:**
+- **Participant:** šifra oblika `P01`. Ime se odbija već pri upisu.
+- **Redoslijed po protokolu:** šest permutacija uvjeta, a `P01` dobiva prvu, `P07` opet prvu. Launcher prikazuje redoslijed, kvačicom označava gotove uvjete (po datotekama u `data/study/`) i sam predloži sljedeći.
+- **Calibrate participant:** puna kalibracija pod uvjetom šifre (`p01`).
+- **Run task:**
+  - miš: pokreće samo zadatak;
+  - dwell: `app.main --mode window --trigger dwell` s kalibracijom sudionika, pa zadatak;
+  - tipkanje: isto s `--trigger typing` i okvirom (`app.preview`), pa zadatak.
+
+  Bez kalibracije sudionika odbija uz savjet. Kad zadatak završi, launcher ugasi OKOM i javi "P03 dwell: done". Ako se OKOM sruši usred zadatka, gasi i zadatak, jer uvjet tada nije ono što bi trebao biti.
+- Protokol (`docs/korisnicki-test/protokol.md`) sad opisuje ove korake.
+
+**Provjereno:** testovi za redoslijed (P01, P03, P06, P07), sljedeći uvjet i naredbe po uvjetu. Launcher u nevidljivom načinu: za P03 predloži dwell, bez kalibracije odbije tipkanje, a nakon kraja zadatka ugasi OKOM i pokaže poruku (ne prebriše je "Ready."). Uživo tek treba isprobati.
+
+### CLAHE pri slabom ili bočnom svjetlu (prekidač, mjerenje slijedi)
+
+**Što je to:** CLAHE (contrast limited adaptive histogram equalisation) pojačava kontrast svakog dijela slike posebno (8 × 8 polja). Lice napola u sjeni tako dobiva kontrast i na tamnoj strani. Granica pojačanja (`clahe_clip`) sprečava da ravna tamna područja postanu šum. Radi samo na svjetlini (kanal L u Lab), a boje ostaju iste.
+
+**Izvedba:** `gaze/landmarks.py: to_rgb` obrađuje sliku prije MediaPipea kad je `landmarks.clahe: true`. Zadano je **isključen**, dok mjerenje ne pokaže da pomaže. Postavka se sprema uz svaku kalibraciju (`meta.json → config.landmarks`). `gaze.main` upozori kad kalibracija i config nisu snimljeni s istom postavkom, jer CLAHE malo pomakne točke lica, pa model naučen bez njega može griješiti s njim.
+
+**Cijena:** 4 ms po slici 1280×720. `gaze.main` s CLAHE-om radi na 30 FPS (MediaPipe 12–13 ms).
+
+**Alat:** `python -m gaze.clahe_probe` pušta svaku sliku s kamere kroz MediaPipe dvaput, bez CLAHE-a i s njim, dok korisnik gleda u jednu točku. Izvještava koliko je slika s licem, drhtanje nagiba glave i šarenice od slike do slike, te trajanje. Ništa se ne sprema.
+
+**Prvo mjerenje, dobro svjetlo (dnevno, 10 s):**
+
+| | lice nađeno | drhtanje nagiba | drhtanje šarenice | ms po slici |
+| --- | --- | --- | --- | --- |
+| bez CLAHE | 100 % | 0,58° | 2,03 % | 10,9 |
+| s CLAHE | 100 % | 0,74° | 2,10 % | 14,3 |
+
+Pri dobrom svjetlu CLAHE ne pomaže, a drhtanje je malo veće (pojačan šum). To se i očekivalo, pa ostaje isključen.
+
+**Sljedeće (ponedjeljak):** isto mjerenje pri slabom svjetlu i sa svjetlom sa strane, pa kalibracije u tim uvjetima s CLAHE-om i bez (uvjeti `dim` i `side-light`), za točnost ekrana i točke. Ovisno o rezultatu: CLAHE ostaje isključen, postaje zadan ili se uključuje samo kad je slika tamna.

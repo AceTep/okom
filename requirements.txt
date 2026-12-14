@@ -4,6 +4,9 @@ pyyaml>=6.0
 jeepney>=0.9; sys_platform == "linux"
 # X11 backend (dwm, i3, ...): window list and focus over the X protocol, pure Python
 python-xlib>=0.33; sys_platform == "linux"
+# Typing trigger on Linux (Wayland and X11): read the keyboard and re-send keys through
+# a virtual one (uinput), so the first key can wait for the focus switch
+evdev>=1.7; sys_platform == "linux"
 
 # Gaze engine: face and iris landmarks. Pulls in numpy and opencv-contrib-python,
 # which we also use directly for the camera. Do not add a separate opencv-python:

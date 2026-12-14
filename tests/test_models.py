@@ -325,3 +325,17 @@ def _drop(d, mask):
     from gaze.models import _take
 
     return _take(d, ~mask)
+
+
+def test_every_screen_model_learns_two_screens(tmp_path) -> None:
+    """Every model the evaluation compares fits and tells clearly separated screens apart."""
+    from gaze.models import MODELS
+
+    rec = load(save(fake_session(), load_config(), "m", out_dir=tmp_path))
+    for name, (factory, fixed) in MODELS.items():
+        names = fixed or ("pitch", "yaw", "roll")
+        if name == "threshold(yaw)":
+            continue  # stacked screens: yaw does not separate them, by design
+        data = build_dataset([rec], names, 0.5)
+        pred = factory().fit(data.x, data.screen).predict(data.x)
+        assert np.mean(pred == data.screen) > 0.95, name
