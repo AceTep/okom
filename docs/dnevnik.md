@@ -1021,3 +1021,60 @@ Probni rezultati (T01, T02) premješteni su u `data/study/proba/`, da se ne mije
 | typing | 0,81 s (prije 1,04) | 1,23 s (prije 1,67) | 0,35 (prije 1,45) | 0 (prije 0) |
 
 Typing je sad brži po riječi i od miša u probi (1,65 s). Ostale su 2 od 23 riječi s 6–7 krivih slova, obje u lijevom prozoru: pogled nije stigao postati stabilan na lijevom prozoru unutar `late_look_s`. Kod dwella su sva kriva slova također u lijevom prozoru. Ostatak je dakle točnost pogleda prema lijevom prozoru, a ne logika okidača. Jedan sudionik, koji je zadatak već radio, pa su brojke samo orijentacijske.
+
+### Napredak II (15.12.) i glađa točka pogleda
+
+**Napredak II** je prošao dobro: demo uživo, bez slajdova. Profesor je predložio dvije stvari:
+- crtanje i pisanje pogledom uz gestu;
+- glađu točku pogleda, kao prosjek zadnjih n vrijednosti, uz dodatnu "lažnu" točku za glatki prikaz.
+
+Redoslijed za fazu 3: glađa točka, prepoznavanje lica, geste, gesta ruke za zatvaranje, crtanje. Crtanje ide zadnje jer treba i glađu točku i geste.
+
+Zaglađivanje točke odbili smo 1.12., jer je točka bila samo za debugiranje. Sad ga uvodimo jer treba za crtanje, ali **samo za prikaz**:
+- Zaglađuje `gaze.monitor`, koji dobiva vlastitu kopiju poruka.
+- `gaze.main`, protokol i `app/` se ne mijenjaju, pa prebacivanje prozora dobiva istu točku kao prije, a dwell se ne produljuje.
+- Zato zaglađivanje ne smeta ni korisničkom testu.
+
+**Kako radi:**
+- Kvačica **Smooth gaze dot** u launcheru, ili `gaze.monitor --smooth` / `--no-smooth`; zadano je isključeno.
+- Postavke su u `monitor.smoothing` u `gaze/config.yaml`.
+- `kind` je `mean` (prosjek zadnjih `mean_n` točaka), `one_euro` ili `none`.
+- `ease_s` (0,08 s) daje klizanje: nacrtana točka se 60 puta u sekundi pomiče prema zaglađenoj, a poruke dolaze 30 puta u sekundi.
+- Zaglađivanje kreće ispočetka kad se promijeni ekran, kad nestane lica ili kad poruke stanu.
+
+**Alat `eval.point_smoothing`** uspoređuje zaglađivače na jednoj snimci `gaze.monitor --csv` (sirove poruke):
+- Svi kandidati se prikazuju na istoj mreži od 60 Hz.
+- Skokovi pogleda se traže jednom, na sirovim podacima, i isti su za sve kandidate.
+- **Drhtanje** se računa samo unutar fiksacija, od 0,3 s nakon smirivanja skoka do sljedećeg skoka, na dva načina:
+  - put točke u sekundi (px/s), za brzo titranje;
+  - RMS udaljenost od središta fiksacije (px), za lutanje.
+- **Kašnjenje** je vrijeme od početka skoka dok točka ne dođe unutar 20 % duljine skoka od novog mjesta.
+- Skokovi koji se ne smire do kraja segmenta broje se zasebno ("unsettled"), a ne izbacuju se.
+
+**Postupak:** kod je napisan prema preciznom opisu, a zatim ga je pregledao neovisni review. Review je našao devet grešaka, većinom u alatu za mjerenje:
+- One Euro je dobivao piksele umjesto normaliziranih vrijednosti, pa skoro nije zaglađivao.
+- Početak skoka se nalazio 2 uzorka prerano.
+- Prijelazi su ulazili u drhtanje.
+- Kandidati s klizanjem i bez njega mjereni su na različitoj gustoći uzoraka.
+- Kvačica nije mogla isključiti zaglađivanje uključeno u configu.
+
+Sve je popravljeno prije commita i pokriveno testovima.
+
+**Mjerenje (15.12., Mateo, ~42 s, 36 skokova, 1920×1080):**
+
+| kandidat | drhtanje px/s | RMS px | kašnjenje ms |
+| --- | --- | --- | --- |
+| sirova točka | 1021 | 138 | 144 |
+| prosjek n=5 | 458 | 129 | 214 |
+| prosjek n=8 | 373 | 128 | 277 |
+| prosjek n=8 + klizanje | 293 | 128 | 355 |
+| prosjek n=15 | 303 | 125 | 438 |
+| One Euro 1,0/0,5 | 415 | 128 | 234 |
+| One Euro 1,0/0,5 + klizanje | 300 | 130 | 314 |
+
+**Zaključak:**
+- Zaglađivanje uklanja titranje: prosjek od 8 točaka s klizanjem smanjuje put točke za 71 %, uz oko 210 ms više kašnjenja.
+- **Lutanje od oko 130 px oko mjesta u koje se gleda ostaje** kod svih kandidata. To nije šum nego točnost modela točke, pa ga zaglađivanje ne može ukloniti. Za crtanje to znači da će likovi biti grubi.
+- Prosjek i One Euro leže na istoj krivulji drhtanja i kašnjenja. Ostaje prosjek od 8 točaka, kako je profesor predložio, jer je jednostavniji, a jednako dobar.
+
+**Provjereno:** 267 testova prolazi. Uživo je provjeren prikaz s kvačicom i bez nje.

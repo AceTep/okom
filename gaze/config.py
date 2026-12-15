@@ -87,9 +87,22 @@ class PointConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PointSmoothingConfig:
+    enabled: bool
+    kind: str
+    mean_n: int
+    min_cutoff_hz: float
+    beta: float
+    d_cutoff_hz: float
+    reset_after_s: float
+    ease_s: float
+
+
+@dataclass(frozen=True, slots=True)
 class MonitorConfig:
     stale_s: float
     dot_radius_px: int
+    smoothing: PointSmoothingConfig
 
 
 @dataclass(frozen=True, slots=True)

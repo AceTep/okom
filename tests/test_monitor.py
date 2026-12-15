@@ -2,6 +2,8 @@
 
 import csv
 
+import pytest
+
 from gaze.monitor import CsvLog, Dot, DotState
 from shared.protocol import GazeMessage
 
@@ -68,3 +70,88 @@ def test_csv_rows_reach_the_disk_before_close(tmp_path) -> None:
     log.write(msg(), received=1.0)
     assert log.path.read_text().count("\n") == 2  # header + row, readable while still open
     log.close()
+
+
+def test_smoothed_dot_averages_confident_points() -> None:
+    from gaze.smoothing import MeanPointSmoother
+
+    s = DotState(stale_s=0.5, smoother=MeanPointSmoother(2, reset_after_s=0.5))
+    s.update(msg(x=0.2), received=10.0)
+    s.update(msg(x=0.4), received=10.03)
+    dot = s.current(10.03)
+    assert dot is not None and dot.x == pytest.approx(0.3) and dot.sure
+
+
+def test_no_face_resets_the_smoother() -> None:
+    from gaze.smoothing import MeanPointSmoother
+
+    s = DotState(stale_s=0.5, smoother=MeanPointSmoother(5, reset_after_s=10.0))
+    s.update(msg(x=0.2), received=10.0)
+    s.update(msg(face=False), received=10.03)
+    s.update(msg(x=0.8), received=10.06)
+    assert s.current(10.06) == Dot(0, 0.8, 0.6, True)  # not averaged with 0.2
+
+
+def test_stale_stream_resets_the_smoother() -> None:
+    from gaze.smoothing import MeanPointSmoother
+
+    s = DotState(stale_s=0.5, smoother=MeanPointSmoother(5, reset_after_s=10.0))
+    s.update(msg(x=0.2), received=10.0)
+    assert s.current(11.0) is None
+    s.update(msg(x=0.8), received=11.1)
+    assert s.current(11.1) == Dot(0, 0.8, 0.6, True)
+
+
+def test_unsure_keeps_the_smoothed_place_in_grey() -> None:
+    from gaze.smoothing import MeanPointSmoother
+
+    s = DotState(stale_s=0.5, smoother=MeanPointSmoother(2, reset_after_s=0.5))
+    s.update(msg(x=0.2), received=10.0)
+    s.update(msg(x=0.4), received=10.03)
+    s.update(msg(screen=None, conf=0.5), received=10.06)
+    dot = s.current(10.06)
+    assert dot is not None and dot.x == pytest.approx(0.3) and not dot.sure
+
+
+def test_real_config_has_smoothing_off_by_default() -> None:
+    from gaze.config import load_config
+
+    sm = load_config().monitor.smoothing
+    assert sm.enabled is False
+
+
+def test_shown_dot_hides_and_resets_the_ease() -> None:
+    from gaze.monitor import shown_dot
+    from gaze.smoothing import DisplayEase
+
+    s, ease = DotState(stale_s=0.5), DisplayEase(0.08)
+    s.update(msg(x=0.2), received=10.0)
+    assert shown_dot(s, ease, 10.0) == Dot(0, 0.2, 0.6, True)
+    assert shown_dot(s, ease, 11.0) is None  # stale: hidden
+    s.update(msg(x=0.9), received=11.1)
+    assert shown_dot(s, ease, 11.1) == Dot(0, 0.9, 0.6, True)  # snapped, no glide from 0.2
+
+
+def test_shown_dot_glides_towards_the_new_point() -> None:
+    from gaze.monitor import shown_dot
+    from gaze.smoothing import DisplayEase
+
+    s, ease = DotState(stale_s=0.5), DisplayEase(0.08)
+    s.update(msg(x=0.2), received=10.0)
+    shown_dot(s, ease, 10.0)
+    s.update(msg(x=0.8), received=10.03)
+    dot = shown_dot(s, ease, 10.03 + 1 / 60)
+    assert dot is not None and 0.2 < dot.x < 0.8
+    assert shown_dot(s, None, 10.05) == Dot(0, 0.8, 0.6, True)  # no ease: as is
+
+
+def test_shown_dot_keeps_the_grey_ring_unsure() -> None:
+    from gaze.monitor import shown_dot
+    from gaze.smoothing import DisplayEase
+
+    s, ease = DotState(stale_s=0.5), DisplayEase(0.08)
+    s.update(msg(x=0.2), received=10.0)
+    shown_dot(s, ease, 10.0)
+    s.update(msg(screen=None, conf=0.5), received=10.03)
+    dot = shown_dot(s, ease, 10.04)
+    assert dot is not None and dot.sure is False and dot.x == 0.2

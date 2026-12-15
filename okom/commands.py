@@ -50,11 +50,13 @@ def start_commands(
     gaze_dot: bool = False,
     mode: str | None = None,
     trigger: str | None = None,
+    smooth_dot: bool = False,
 ) -> list[Command]:
     """The exact recording shown in the launcher is the one gaze.main trains on.
 
     mode ("screen" or "window") and trigger ("dwell" or "typing") override
-    target.mode and target.trigger in app/config.yaml."""
+    target.mode and target.trigger in app/config.yaml. smooth_dot only changes how the
+    gaze dot is drawn, never what app/ gets."""
     app_args = [*(["--mode", mode] if mode else []), *(["--trigger", trigger] if trigger else [])]
     commands = [
         python_module("app", "app.main", *app_args),
@@ -63,7 +65,9 @@ def start_commands(
         ),
     ]
     if gaze_dot:
-        commands.append(python_module(DOT, "gaze.monitor"))
+        commands.append(
+            python_module(DOT, "gaze.monitor", "--smooth" if smooth_dot else "--no-smooth")
+        )
     if trigger == "typing":
         commands.append(python_module(PREVIEW, "app.preview"))  # the frame where typing goes
     return commands

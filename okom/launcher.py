@@ -16,6 +16,7 @@ import signal
 import sys
 from collections.abc import Callable
 
+import yaml
 from PySide6.QtCore import QProcess, QProcessEnvironment, QRegularExpression, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
@@ -45,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import load_config as load_app_config
+from gaze.config import load_config as load_gaze_config
 from gaze.selection import read_recordings
 from okom.commands import (
     MODEL_FILE,
@@ -176,12 +178,33 @@ class Launcher(QWidget):
             target = load_app_config().target
             self.window_mode.setChecked(target.mode == "window")
             self.typing_trigger.setChecked(target.trigger == "typing")
-        except (OSError, ValueError, TypeError) as exc:  # app.main will report it on Start
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            yaml.YAMLError,
+        ) as exc:  # app.main will report it on Start
             log.warning("app/config.yaml: %s", exc)
         self.gaze_dot = QCheckBox("Show gaze dot")
         self.gaze_dot.setToolTip(
             "Draw a dot where OKOM thinks you look (gaze.monitor); clicks pass through it"
         )
+
+        self.smooth_dot = QCheckBox("Smooth gaze dot")
+        self.smooth_dot.setToolTip(
+            "Glide the dot over the last few points (for drawing and demos); "
+            "window switching is not affected"
+        )
+        try:
+            self.smooth_dot.setChecked(load_gaze_config().monitor.smoothing.enabled)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            yaml.YAMLError,
+        ) as exc:  # gaze.main will report it on Start
+            log.warning("gaze/config.yaml: %s", exc)
+        self.gaze_dot.toggled.connect(self.smooth_dot.setEnabled)
 
         self.calibrate_btn = QPushButton("Calibrate")
         self.calibrate_btn.clicked.connect(self.calibrate)
@@ -206,6 +229,7 @@ class Launcher(QWidget):
         controls.addWidget(self.window_mode, 2, 1)
         controls.addWidget(self.gaze_dot, 2, 2)
         controls.addWidget(self.typing_trigger, 3, 1)
+        controls.addWidget(self.smooth_dot, 3, 2)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -430,6 +454,7 @@ class Launcher(QWidget):
         self.condition.setEnabled(not busy)
         self.share_camera.setEnabled(not busy and can_share_camera())
         self.gaze_dot.setEnabled(not busy)
+        self.smooth_dot.setEnabled(not busy and self.gaze_dot.isChecked())
         self.window_mode.setEnabled(not busy)
         self.typing_trigger.setEnabled(not busy)
         self.calibrate_btn.setEnabled(not busy and self.model_ok and bool(condition))
@@ -476,6 +501,7 @@ class Launcher(QWidget):
             self.gaze_dot.isChecked(),
             mode,
             trigger,
+            self.smooth_dot.isChecked(),
         ):
             self._run(cmd)
         self.refresh()

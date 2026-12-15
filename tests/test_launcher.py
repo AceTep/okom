@@ -116,7 +116,7 @@ def test_gaze_dot_command_only_when_asked() -> None:
     assert [c.label for c in start_commands(Path("/d/x"), share_camera=False)] == ["app", "gaze"]
     with_dot = start_commands(Path("/d/x"), share_camera=True, gaze_dot=True)
     assert [c.label for c in with_dot] == ["app", "gaze", DOT]
-    assert with_dot[2].args == ["-m", "gaze.monitor"]  # never through pw-v4l2: no camera
+    assert with_dot[2].args[:2] == ["-m", "gaze.monitor"]  # never through pw-v4l2: no camera
 
 
 def test_mode_is_passed_to_the_app() -> None:
@@ -199,3 +199,13 @@ def test_study_commands_per_condition() -> None:
     assert [c.label for c in typing] == ["app", "gaze", PREVIEW, TASK]
     with pytest.raises(ValueError, match="calibration"):
         study_commands("P01", "typing", "side", None)
+
+
+def test_dot_always_gets_exactly_one_smooth_flag() -> None:
+    def monitor_args(**kw):
+        cmds = start_commands(Path("/d/x"), share_camera=False, **kw)
+        return next((c.args for c in cmds if c.label == "monitor"), None)
+
+    assert monitor_args(gaze_dot=True, smooth_dot=True) == ["-m", "gaze.monitor", "--smooth"]
+    assert monitor_args(gaze_dot=True) == ["-m", "gaze.monitor", "--no-smooth"]
+    assert monitor_args(gaze_dot=False, smooth_dot=True) is None
