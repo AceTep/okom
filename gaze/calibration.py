@@ -33,6 +33,7 @@ import numpy as np
 
 from gaze.config import GazeConfig
 from gaze.features import Face, Features, extract
+from gaze.identity import save_face_print
 from gaze.selection import CALIBRATION_DIR, choose, pick_prior, read_recordings
 from gaze.session import SessionResult
 from gaze.targets import quick_numbers
@@ -137,6 +138,10 @@ def save(
         },
         **(extra_meta or {}),
     }
+    if result.face_print is not None:
+        save_face_print(path, result.face_print)
+        meta["face_print_samples"] = result.face_print_samples
+        log.info("face print from %d samples saved", result.face_print_samples)
     (path / "meta.json").write_text(json.dumps(meta, indent=2))
     log.info("saved %d samples (%d with a face) to %s", n, meta["samples_with_face"], path)
     return path

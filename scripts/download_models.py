@@ -1,4 +1,4 @@
-"""Download the MediaPipe model files into models/ and verify their checksums.
+"""Download the model files (MediaPipe, SFace) into models/ and verify their checksums.
 
 python scripts/download_models.py
 """
@@ -22,6 +22,12 @@ MODELS = [
         "https://storage.googleapis.com/mediapipe-models/face_landmarker/"
         "face_landmarker/float16/1/face_landmarker.task",
         "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    ),
+    (
+        "face_recognition_sface_2021dec.onnx",
+        "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/"
+        "models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+        "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
     ),
 ]
 
