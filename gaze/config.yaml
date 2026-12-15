@@ -28,6 +28,17 @@ users:                    # more than one face in the frame (landmarks.num_faces
   pause_when_unclear: true  # screen = null while two faces are about equally close
   other_face_ratio: 0.6   # a second face this big (pupil distance, vs the closest) makes it unclear
   hold_s: 0.5             # stay paused this long after it is clear again (no flicker)
+  recognize: false          # tell the users apart by a face print saved with the calibration (SFace):
+                            # with two or more faces, gaze comes from the calibrated user. Off by
+                            # default: the print is biometric data (stays in data/, never an image)
+  recognizer_model: models/face_recognition_sface_2021dec.onnx  # relative to the repo root
+  match_threshold: 0.6      # cosine similarity to the print to count as the user; SFace's own 0.363
+                            # is too low: a brother measured 0.40-0.49, the user 0.79-0.94
+  match_margin: 0.1         # ... and at least this much more similar than any other face
+  recheck_s: 0.3            # recognise again at most this often; in between, follow the user's face by position
+  follow_max_eye: 1.0       # in between, the user's nose may move this far per frame, in pupil distances
+  enroll_every_s: 0.5       # calibration: one print sample this often, only while exactly one face is seen
+  enroll_max: 30            # the print is the mean of at most this many samples taken at calibration points
 
 calibration:
   grid_cols: 5        # points per screen: grid_cols x grid_rows

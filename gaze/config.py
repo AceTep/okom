@@ -43,6 +43,14 @@ class UsersConfig:
     pause_when_unclear: bool
     other_face_ratio: float
     hold_s: float
+    recognize: bool
+    recognizer_model: str
+    match_threshold: float
+    match_margin: float
+    recheck_s: float
+    follow_max_eye: float
+    enroll_every_s: float
+    enroll_max: int
 
 
 @dataclass(frozen=True, slots=True)

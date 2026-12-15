@@ -103,6 +103,7 @@ python -m gaze.camera                # otvara kameru i mjeri FPS, ne sprema slik
 python -m gaze.feature_probe         # značajke uživo u terminalu
 python -m gaze.feature_probe --compare  # prati točku po ekranima, usporedi značajke
 python -m gaze.clahe_probe           # pomaže li CLAHE (kontrast) pri ovom svjetlu
+python -m gaze.face_probe            # sličnost lica s otiskom lica (users.recognize)
 pytest                               # testovi
 ruff check . && ruff format .        # lint i format
 ```
@@ -111,6 +112,8 @@ ruff check . && ruff format .        # lint i format
 
 - `app/config.yaml`: dwell, pauza, prag pouzdanosti, port, način rada (ekran ili prozor) i mrtva zona, isticanje fokusiranog prozora, parametri lažnog pogleda.
 - `gaze/config.yaml`: kamera, MediaPipe, prag treptaja, pauza kad su u kadru dva podjednako bliska lica (`users`), mreža i trajanje točaka, model za ekran, model za točku, zaglađivanje.
+
+Kad su u kadru dva lica, OKOM po zadanom pauzira ako su podjednako blizu. Uz `users.recognize: true` u `gaze/config.yaml` (traži `python scripts/download_models.py`) kalibracija sprema i otisak lica (vektor brojeva, nikad slika, ostaje u `data/`), pa uz dvije osobe u kadru OKOM prati kalibriranu osobu umjesto da pauzira; ako je ne prepozna, ponaša se kao prije. `python -m gaze.face_probe` uživo pokazuje sličnost svakog lica s otiskom. Isključeno je po zadanom (biometrija, ne koristi se u korisničkom testu).
 
 Nepoznat ili nedostajući ključ u konfiguraciji je greška, pa se tipfeler odmah vidi.
 

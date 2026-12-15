@@ -43,3 +43,7 @@ def test_build_rejects(inner: dict) -> None:
 def test_gaze_config_loads() -> None:
     cfg = load_gaze_config()
     assert cfg.camera.device == 0 and cfg.camera.fourcc == "MJPG"
+
+
+def test_recognition_is_off_by_default() -> None:
+    assert load_gaze_config().users.recognize is False

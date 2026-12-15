@@ -1021,3 +1021,51 @@ Probni rezultati (T01, T02) premješteni su u `data/study/proba/`, da se ne mije
 | typing | 0,81 s (prije 1,04) | 1,23 s (prije 1,67) | 0,35 (prije 1,45) | 0 (prije 0) |
 
 Typing je sad brži po riječi i od miša u probi (1,65 s). Ostale su 2 od 23 riječi s 6–7 krivih slova, obje u lijevom prozoru: pogled nije stigao postati stabilan na lijevom prozoru unutar `late_look_s`. Kod dwella su sva kriva slova također u lijevom prozoru. Ostatak je dakle točnost pogleda prema lijevom prozoru, a ne logika okidača. Jedan sudionik, koji je zadatak već radio, pa su brojke samo orijentacijske.
+
+### Prepoznavanje lica: pogled samo od kalibrirane osobe (15.12.)
+
+Dosad je gaze.main pauzirao kad su u kadru dva podjednako bliska lica, jer nije znao čiji je pogled. Potpis lica iz točaka MediaPipea (9.12.) razlikovao je ljude samo po širini čeljusti, što nije dovoljno. Sad koristimo pravo prepoznavanje lica: **SFace**, koji je već ugrađen u OpenCV 5.0 (`cv2.FaceRecognizerSF`). Novi paket ne treba, samo model (38,7 MB, `scripts/download_models.py`, fiksna verzija i checksum).
+
+**Kako radi:**
+- **Prekidač** `users.recognize`, **zadano isključen**. Otisak lica je biometrijski podatak, pa se u korisničkom testu ne koristi. Prekidač služi i da se može mjeriti s prepoznavanjem i bez njega.
+- **Otisak:** tijekom kalibracije uzima se uzorak svakih 0,5 s dok je u kadru samo jedno lice, i to samo na točkama koje se snimaju (ne dok se netko namješta). Prosjek najviše 30 uzoraka sprema se kao `face_print.npy` uz kalibraciju. To je vektor od 128 brojeva, a slike se nikad ne spremaju. Prednost ima otisak brze kalibracije, ako ga ima.
+- **Poravnanje bez drugog detektora:** SFace treba 5 točaka lica. Uzimamo ih iz MediaPipea: središta šarenica, vrh nosa i kutove usana, poredane slijeva nadesno. Zato je lice koje se prepoznaje isto ono iz kojeg čitamo pogled.
+- **Uživo, jedno lice:** ništa se ne računa, sve je kao prije.
+- **Uživo, dva ili više lica:**
+  - Sva lica se uspoređuju s otiskom najviše svakih `recheck_s` (0,3 s). Između toga korisnikovo lice se prati po položaju nosa, najviše `follow_max_eye` (1 razmak zjenica) po slici.
+  - Korisnik je prepoznat kad je sličnost barem `match_threshold`, a barem `match_margin` (0,1) veća od svakog drugog lica. Tada se prati njegov pogled, i kad je dalje od kamere od druge osobe.
+  - **Nije prepoznat:** vrijedi staro pravilo (najbliže lice, pauza kad su podjednako blizu). Prepoznavanje zato nikad nije gore od prijašnjeg ponašanja.
+  - **Korisnika jednu sliku nema u kadru**, a ostalo je samo drugo lice: ta slika je pauzirana i vrijedi `hold_s`, pa pogled druge osobe ne prođe ni na tren.
+- Zaglađivanje značajki (One Euro) kreće ispočetka kad se promijeni osoba koja se prati, da se značajke dvoje ljudi ne pomiješaju.
+- **`python -m gaze.face_probe`** uživo ispisuje sličnost svakog lica s otiskom i na kraju daje sažetak. Ništa ne sprema.
+
+**Postupak:** kod je napisan prema preciznom opisu, a zatim ga je pregledao neovisni review. Review je našao šest pravih grešaka:
+- probe se rušio čim postoji otisak;
+- kad MediaPipe na jednu sliku izgubi prepoznatog korisnika, pogled druge osobe prošao je bez pauze, što je bilo gore od starog pravila;
+- zaglađivanje se nije resetiralo kad se promijeni praćena osoba;
+- svako treptanje MediaPipea ponovno je pokretalo prepoznavanje;
+- otisak se skupljao i izvan točaka kalibracije;
+- granica praćenja bila je u apsolutnim pikselima.
+
+Sve je popravljeno prije commita i pokriveno testovima.
+
+**Mjerenje (Mateo i brat, isti stol, `gaze.face_probe`):**
+
+| tko | sličnost s Mateovim otiskom |
+| --- | --- |
+| Mateo | medijan 0,91 (raspon u ispisu 0,79–0,94) |
+| brat, pored Matea | medijan 0,44 (0,40–0,49) |
+| brat sam u kadru | medijan 0,52; u 29 od 451 slike iznad 0,6 (medijan tih 0,71) |
+| lice daleko u pozadini (37 px) | 0,05 |
+
+- U svim slikama s dva lica (1679 slika s licem) prepoznat je Mateo, i kad je brat bio malo bliže kameri.
+- **Prag autora SFacea (0,363) prenizak je za članove obitelji:** brat je redovito iznad njega. `match_threshold` je zato 0,6. Mateo je uvijek iznad, a brat samo u 6 % slika kad je sam.
+- Pravi zaštitni sloj je razmak (`match_margin`). Kad je Mateo u kadru, razlika je oko 0,4. Bez Matea, brat uz treću osobu mogao bi u nekoliko slika biti uzet kao korisnik. Taj slučaj je rijedak, a posljedica je ista kao i prije prepoznavanja: prati se netko tko nije kalibriran.
+
+**Proba uživo (OKOM, način prozora):**
+- Dok je brat bio sam, OKOM je radio s njim (jedno lice, staro pravilo).
+- Kad je Mateo ušao u kadar, prve provjere su ga promašile (sličnost 0,44 i 0,56, lice još okrenuto i djelomično u kadru). Za to vrijeme vrijedilo je staro pravilo (pauza ili najbliže lice).
+- Oko 3 s nakon ulaska Mateo je prepoznat (0,81 naspram bratovih 0,52) i fokus je slijedio njegov pogled.
+- FPS je ostao 29,8–30,1, a MediaPipe 9–20 ms po slici.
+
+**Provjereno:** 271 test prolazi (prepoznavanje se testira s lažnim otiscima, bez modela i kamere).

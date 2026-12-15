@@ -24,7 +24,15 @@ import numpy as np
 from gaze.calibration import Recording, load
 from gaze.camera import Camera
 from gaze.config import GazeConfig, load_config
-from gaze.features import FEATURE_NAMES, extract, is_blinking, primary_face, user_unclear
+from gaze.features import FEATURE_NAMES, extract, face_size, is_blinking
+from gaze.identity import (
+    NOSE_TIP,
+    FaceEmbedder,
+    Selection,
+    UserSelector,
+    load_face_print,
+    person_changed,
+)
 from gaze.landmarks import LandmarkDetector
 from gaze.models import PointPredictor, ScreenPredictor, train_point_predictor, train_predictor
 from gaze.selection import choose, quick_for, read_recordings
@@ -91,10 +99,11 @@ def build_message(
 
 @dataclass
 class UserPause:
-    """Paused while two faces are about equally close, and hold_s after.
+    """Paused while it is unclear whose face is the user's, and hold_s after.
 
-    The hold keeps one frame in which MediaPipe misses the second face from
-    letting a stranger's gaze through."""
+    Unclear = two faces about equally close and the calibrated user not
+    recognised. The hold keeps one frame in which MediaPipe misses the second
+    face from letting a stranger's gaze through."""
 
     hold_s: float
     paused: bool = False
@@ -107,13 +116,13 @@ class UserPause:
         if paused != self.paused:
             self.paused = paused
             if paused:
-                log.info("two faces about equally close: gaze paused until one user is clear")
+                log.info("unclear whose face is the user's: gaze paused until one user is clear")
             else:
                 log.info("one user again: gaze resumed")
         return paused
 
 
-def _choose(condition: str | None) -> Path:
+def choose_recording(condition: str | None) -> Path:
     """Newest good calibration (see gaze/selection.py), with a clear message if none."""
     recordings = read_recordings()
     choice = choose(recordings, condition)
@@ -211,7 +220,90 @@ def make_point_predictor(
     return point
 
 
-def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | None = None) -> None:
+def find_face_print(rec: Recording, quick: Recording | None) -> tuple[np.ndarray, str] | None:
+    """The face print of the calibration in use (the quick one is newer) and whose it is."""
+    for source in (quick, rec):
+        vec = load_face_print(source.path) if source is not None else None
+        if vec is not None and source is not None:
+            return vec, source.path.name
+    return None
+
+
+def load_user_print(cfg: GazeConfig, rec: Recording, quick: Recording | None) -> np.ndarray | None:
+    """The face print for gaze.main; None when recognition is off or there is no print.
+
+    Without a print recognition cannot work, so it warns and gaze pauses as before."""
+    if not cfg.users.recognize:
+        return None
+    found = find_face_print(rec, quick)
+    if found is not None:
+        log.info("face print from %s", found[1])
+        return found[0]
+    names = rec.path.name if quick is None else f"{rec.path.name} or {quick.path.name}"
+    log.warning(
+        "users.recognize is on but %s has no face print: calibrate again with it on; "
+        "pausing as before",
+        names,
+    )
+    return None
+
+
+def make_selector(cfg: GazeConfig, face_print: np.ndarray | None) -> UserSelector:
+    """Recognition off or no print: exactly the old rule (closest face, pause when unclear)."""
+    if face_print is None:
+        return UserSelector(cfg.users, None, None)
+    try:
+        embed = FaceEmbedder(cfg.users.recognizer_model)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from None
+    return UserSelector(cfg.users, embed, face_print)
+
+
+class SelectionLog:
+    """Logs changes in who is followed with two or more faces, once, not per frame.
+
+    A frame where MediaPipe misses a face does not reset it: only more than
+    hold_s without two faces does, so a flicker is not logged again."""
+
+    def __init__(self, hold_s: float) -> None:
+        self._hold_s = hold_s
+        self._state: str | None = None  # "user", "paused" or "largest", while 2+ faces
+        self._since: float | None = None  # first frame without 2+ faces of the current gap
+        self._ranked: list[float] = []  # similarities of the last comparison, best first
+
+    def update(self, t: float, n_faces: int, sel: Selection) -> None:
+        if n_faces < 2:
+            self._since = t if self._since is None else self._since
+            if t - self._since > self._hold_s:
+                self._state = None
+            return
+        self._since = None
+        if sel.similarities:
+            self._ranked = sorted(sel.similarities, reverse=True)
+        state = "user" if sel.recognised else "paused" if sel.paused else "largest"
+        if state == self._state or (self._state is None and not sel.similarities):
+            return
+        self._state = state
+        if state == "user":
+            if self._ranked:
+                log.info(
+                    "%d faces: following the calibrated user (similarity %.2f, other %.2f)",
+                    n_faces,
+                    self._ranked[0],
+                    self._ranked[1],
+                )
+            return
+        what = "paused" if state == "paused" else "largest face"
+        best = f" (best {self._ranked[0]:.2f})" if self._ranked else ""
+        log.info("%d faces: calibrated user not recognised%s: %s", n_faces, best, what)
+
+
+def run(
+    cfg: GazeConfig,
+    predictor: ScreenPredictor,
+    point: PointPredictor | None = None,
+    selector: UserSelector | None = None,
+) -> None:
     sender = GazeSender(cfg.udp.host, (cfg.udp.port, cfg.udp.monitor_port))
     smooth = (
         OneEuroFilter(cfg.smoothing.min_cutoff_hz, cfg.smoothing.beta, cfg.smoothing.d_cutoff_hz)
@@ -224,6 +316,9 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
     )  # fmt: skip
     screens: Counter = Counter()
     user_pause = UserPause(cfg.users.hold_s)
+    selector = selector or make_selector(cfg, None)
+    selection_log = SelectionLog(cfg.users.hold_s)
+    prev_nose, prev_size = None, 0.0  # of the face followed in the last frame
     frames, last_status, detect_ms = 0, time.monotonic(), 0.0
     with Camera(cfg.camera) as cam, LandmarkDetector(cfg.landmarks) as det:
         try:
@@ -235,10 +330,18 @@ def run(cfg: GazeConfig, predictor: ScreenPredictor, point: PointPredictor | Non
                 t0 = time.perf_counter()
                 faces = det.detect(frame)
                 detect_ms += (time.perf_counter() - t0) * 1000
-                face = primary_face(faces)
-                u = cfg.users
-                unclear = u.pause_when_unclear and user_unclear(faces, u.other_face_ratio)
-                paused = user_pause.update(frame.t, unclear)
+                selection = selector.select(frame.t, frame.image, faces)
+                selection_log.update(frame.t, len(faces), selection)
+                face = selection.face
+                paused = user_pause.update(frame.t, selection.paused)
+                if face is not None:
+                    if smooth is not None and person_changed(
+                        prev_nose, prev_size, face, cfg.users.follow_max_eye
+                    ):
+                        smooth.reset()  # another person's features must not blend into the filter
+                    prev_nose, prev_size = face.points[NOSE_TIP], face_size(face)
+                else:
+                    prev_nose = None
                 vector, blink = None, False
                 if face is not None:
                     f = extract(face)
@@ -286,10 +389,15 @@ def main() -> None:
     args = parser.parse_args()
     sigterm_as_keyboard_interrupt()  # Stop in the launcher must restore the camera too
     cfg = load_config()
-    path = args.recording or _choose(args.condition)
+    path = args.recording or choose_recording(args.condition)
     rec, quick = load(path), find_quick(cfg, path)
     warn_if_clahe_differs(cfg, rec)
-    run(cfg, make_predictor(cfg, rec, quick), make_point_predictor(cfg, rec, quick))
+    run(
+        cfg,
+        make_predictor(cfg, rec, quick),
+        make_point_predictor(cfg, rec, quick),
+        make_selector(cfg, load_user_print(cfg, rec, quick)),
+    )
 
 
 if __name__ == "__main__":

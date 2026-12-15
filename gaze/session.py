@@ -9,9 +9,12 @@ import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from gaze.camera import Camera
 from gaze.config import GazeConfig
 from gaze.features import Face, extract, is_blinking, primary_face
+from gaze.identity import FaceEmbedder, FacePrintCollector, build_print
 from gaze.landmarks import LandmarkDetector
 from gaze.targets import Interval, Step, Target, build_timeline, label_samples
 
@@ -33,6 +36,8 @@ class SessionResult:
     screens: list[tuple[str, int, int, int, int]] = field(default_factory=list)  # name, x, y, w, h
     pauses: list[Interval] = field(default_factory=list)  # the dot waited (real time)
     excluded: list[Interval] = field(default_factory=list)  # wrong screen (real time)
+    face_print: np.ndarray | None = None  # the user's face print, only with users.recognize
+    face_print_samples: int = 0
 
     def labelled(self) -> list[tuple[Target, Sample]]:
         """Samples taken while a point was being recorded, minus pauses and exclusions."""
@@ -44,11 +49,19 @@ class SessionResult:
 class _Recorder(threading.Thread):
     """Camera + landmarks in a background thread; the Qt UI owns the main thread."""
 
-    def __init__(self, cfg: GazeConfig, predict: Callable | None = None) -> None:
-        """predict(feature vector) -> (screen, confidence), from an earlier calibration."""
+    def __init__(
+        self,
+        cfg: GazeConfig,
+        predict: Callable | None = None,
+        collector: FacePrintCollector | None = None,
+    ) -> None:
+        """predict(feature vector) -> (screen, confidence), from an earlier calibration.
+
+        collector: takes face print samples (users.recognize); None = no enrolment."""
         super().__init__(name="recorder", daemon=True)
         self._cfg = cfg
         self._predict = predict
+        self._collector = collector
         self.prediction: tuple[float, int, float] | None = None  # (capture time, screen, conf)
         self.samples: list[Sample] = []
         self.ready = threading.Event()
@@ -72,6 +85,7 @@ class _Recorder(threading.Thread):
                     if frame is None:
                         continue
                     faces = det.detect(frame)
+                    self._enrol(frame, faces)
                     face = primary_face(faces)
                     if face is not None:
                         self._last_face = frame.t
@@ -81,6 +95,20 @@ class _Recorder(threading.Thread):
             log.exception("recorder failed")
             self.failed = str(exc)
             self.ready.set()
+
+    @property
+    def collector(self) -> FacePrintCollector | None:
+        """None when enrolment is off or failed."""
+        return self._collector
+
+    def _enrol(self, frame, faces: list[Face]) -> None:
+        if self._collector is None:
+            return
+        try:
+            self._collector.offer(frame.t, frame.image, faces)
+        except Exception:  # a failing recogniser must not cost the calibration
+            log.exception("face print failed: no face print for this calibration")
+            self._collector = None
 
     def _looking_at(self, t: float, face: Face | None) -> tuple[float, int, float] | None:
         if self._predict is None or face is None:
@@ -94,6 +122,32 @@ class _Recorder(threading.Thread):
     def stop(self) -> None:
         self._stop_event.set()
         self.join(timeout=3.0)
+
+
+def make_collector(cfg: GazeConfig) -> FacePrintCollector | None:
+    """The face print collector, only with users.recognize and a model file."""
+    u = cfg.users
+    if not u.recognize:
+        return None
+    try:
+        embed = FaceEmbedder(u.recognizer_model)
+    except FileNotFoundError as exc:
+        log.error("users.recognize is on but %s: no face print will be saved", exc)
+        return None
+    return FacePrintCollector(u.enroll_every_s, embed)
+
+
+def enrolled_print(
+    result: SessionResult, samples: list[tuple[float, np.ndarray]], max_n: int
+) -> tuple[np.ndarray | None, int]:
+    """Face print from the samples taken while a calibration point was recorded.
+
+    Same rule as for the feature samples (SessionResult.labelled): not during
+    the countdown, a pause or a wrong-screen interval, when the person at the
+    camera may be the operator setting up. max_n applies to those samples."""
+    kept = [v for _, v in label_samples(result.timeline, samples, result.pauses, result.excluded)]
+    used = min(len(kept), max_n)
+    return build_print(kept, max_n), used
 
 
 def run_session(
@@ -122,7 +176,7 @@ def run_session(
         log.info("screen %d = %s at %d,%d %dx%d", i, *g)
     order = list(range(len(qt_screens))) if screens is None else screens
 
-    recorder = _Recorder(cfg, predict)
+    recorder = _Recorder(cfg, predict, make_collector(cfg))
     recorder.start()
     try:
         recorder.ready.wait(timeout=15.0)
@@ -149,7 +203,7 @@ def run_session(
         )
     finally:
         recorder.stop()
-    return SessionResult(
+    result = SessionResult(
         timeline,
         recorder.samples,
         overlay.completed and not recorder.failed,
@@ -157,3 +211,9 @@ def run_session(
         overlay.pauses,
         overlay.excluded,
     )
+    collector = recorder.collector
+    if collector is not None:
+        result.face_print, result.face_print_samples = enrolled_print(
+            result, collector.samples(), cfg.users.enroll_max
+        )
+    return result
