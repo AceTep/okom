@@ -58,7 +58,7 @@ Okruženje mora biti aktivno (`source .venv/bin/activate`) u svakom terminalu.
 python -m okom
 ```
 
-Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Quick calibrate**, **Start / Stop** i **Hide to tray**. **Quick calibrate** (5 točaka po ekranu, ~16 s) ispravlja postojeću kalibraciju za to kako danas sjediš; bez nje stara kalibracija daje 9–15 % krivih prozora, s njom 2–4 %. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš, a **Switch when I start typing** prebacuje fokus tek na prvu tipku nakon pauze, u prozor u koji gledaš (narančasti okvir pokazuje koji će to biti) (na Linuxu traži grupu `input`: `sudo usermod -aG input $USER`, pa odjava). Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
+Otvara se prozor sa stanjem (ekrani, backend, model, kalibracija s ocjenom kvalitete) i gumbima **Calibrate**, **Quick calibrate**, **Start / Stop** i **Hide to tray**. **Quick calibrate** (5 točaka po ekranu, ~16 s) ispravlja postojeću kalibraciju za to kako danas sjediš; bez nje stara kalibracija daje 9–15 % krivih prozora, s njom 2–4 %. Tijekom kalibracije točka čeka ako kamera ne vidi lice ili (uz prethodnu dobru kalibraciju) gledaš krivi ekran, a nakon kalibracije launcher kaže je li dobra. Kvačica **Share camera (OBS)** dijeli kameru s OBS-om, **Focus window under gaze** daje fokus prozoru u koji gledaš (umjesto gornjem prozoru ekrana), a **Show gaze dot** crta točku tamo gdje program misli da gledaš (uz **Smooth gaze dot** točka klizi, samo za prikaz), a **Switch when I start typing** prebacuje fokus tek na prvu tipku nakon pauze, u prozor u koji gledaš (narančasti okvir pokazuje koji će to biti) (na Linuxu traži grupu `input`: `sudo usermod -aG input $USER`, pa odjava). Launcher samo pokreće programe ispod, pa sve radi i iz terminala:
 
 **Prebacivanje ekrana pogledom iz terminala**: prvo jednom kalibracija, zatim dva terminala:
 
@@ -82,7 +82,7 @@ python -m app.mock_gaze   # lažni pogled
 
 Pomakni miš na drugi ekran i zadrži ga tamo četvrt sekunde. Fokus prelazi na gornji prozor na tom ekranu.
 
-**Točka pogleda** (dok `gaze.main` radi): `python -m gaze.monitor` crta točku preko ekrana. Klikovi i tipkanje prolaze kroz nju, a ne uzima fokus. S `--csv` sprema i sve poruke u `data/gaze/`.
+**Točka pogleda** (dok `gaze.main` radi): `python -m gaze.monitor` crta točku preko ekrana. Klikovi i tipkanje prolaze kroz nju, a ne uzima fokus. S `--csv` sprema i sve poruke u `data/gaze/`. `--smooth` (ili kvačica **Smooth gaze dot** u launcheru) zaglađuje točku (prosjek zadnjih točaka i klizanje prikaza), samo za prikaz, prebacivanje prozora to ne vidi; `python -m eval.point_smoothing` uspoređuje drhtanje i kašnjenje iz `--csv` snimke.
 
 **Točnost:**
 

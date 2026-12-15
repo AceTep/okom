@@ -12,6 +12,10 @@ under Wayland): there the window manager leaves the window alone
 target for app/. A Wayland window could be all of that, so without X11 the dot
 refuses to start rather than risk taking the focus.
 
+With --smooth (display only, nothing else sees it) the dot is the mean of the
+last few points (monitor.smoothing) and glides between them; --csv still
+saves the raw messages.
+
 Orange dot: confident screen and point. Grey ring: unsure, at the last
 confident place. Nothing: no face, or no message for a while.
 """
@@ -30,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gaze.config import MonitorConfig, load_config
+from gaze.smoothing import DisplayEase, PointSmoother, make_point_smoother
 from shared.logs import setup_logging
 from shared.overlay import qt_platform
 from shared.protocol import GazeMessage, ProtocolError
@@ -50,20 +55,33 @@ class Dot:
 class DotState:
     """Which dot to draw, from the stream of messages (pure logic, tested)."""
 
-    def __init__(self, stale_s: float) -> None:
+    def __init__(self, stale_s: float, smoother: PointSmoother | None = None) -> None:
         self.stale_s = stale_s
+        self._smoother = smoother
         self._last: GazeMessage | None = None
         self._received = 0.0
         self._confident: Dot | None = None
 
     def update(self, msg: GazeMessage, received: float) -> None:
         self._last, self._received = msg, received
-        if msg.face and msg.screen is not None:
-            self._confident = Dot(msg.screen, msg.x, msg.y, True)
+        if not msg.face:
+            self._reset_smoother()
+        elif msg.screen is not None:
+            x, y = msg.x, msg.y
+            if self._smoother is not None:
+                x, y = self._smoother(msg.t, msg.screen, x, y)
+            self._confident = Dot(msg.screen, x, y, True)
+
+    def _reset_smoother(self) -> None:
+        if self._smoother is not None:
+            self._smoother.reset()
 
     def current(self, now: float) -> Dot | None:
         msg = self._last
-        if msg is None or now - self._received > self.stale_s or not msg.face:
+        if msg is None or now - self._received > self.stale_s:
+            self._reset_smoother()  # the next confident point starts fresh
+            return None
+        if not msg.face:
             return None
         if msg.screen is not None:
             return self._confident
@@ -71,6 +89,21 @@ class DotState:
             return None
         c = self._confident
         return Dot(c.screen, c.x, c.y, False)
+
+
+def shown_dot(state: DotState, ease: DisplayEase | None, now: float) -> Dot | None:
+    """The dot to draw this frame: the state's dot, glided by `ease` when there is one."""
+    dot = state.current(now)
+    if ease is None:
+        return dot
+    if dot is None:
+        ease.reset()
+        return None
+    ease.set_target(dot.screen, dot.x, dot.y)
+    shown = ease.step(now)
+    if shown is None:
+        return dot
+    return Dot(shown[0], shown[1], shown[2], dot.sure)
 
 
 class CsvLog:
@@ -126,7 +159,9 @@ def read_messages(sock: socket.socket) -> list[GazeMessage]:
             log.debug("skipped a malformed message: %s", exc)
 
 
-def run(port: int, host: str, cfg: MonitorConfig, csv_path: Path | None) -> None:
+def run(
+    port: int, host: str, cfg: MonitorConfig, csv_path: Path | None, smooth: bool = False
+) -> None:
     # Before Qt starts: X11 keeps an override-redirect window on top and out of
     # the window manager's lists; Wayland has no such window.
     plugin = qt_platform(sys.platform, os.environ)
@@ -140,7 +175,12 @@ def run(port: int, host: str, cfg: MonitorConfig, csv_path: Path | None) -> None
     from gaze.overlay import ordered_qt_screens
 
     app = QApplication.instance() or QApplication(sys.argv)
-    state = DotState(cfg.stale_s)
+    sm = cfg.smoothing
+    state = DotState(cfg.stale_s, make_point_smoother(sm) if smooth else None)
+    ease = DisplayEase(sm.ease_s) if smooth else None
+    if smooth:
+        detail = {"mean": f"n={sm.mean_n}", "one_euro": f"cutoff={sm.min_cutoff_hz} Hz"}
+        log.info("smoothing: %s %s, ease %.2f s", sm.kind, detail.get(sm.kind, ""), sm.ease_s)
     radius = cfg.dot_radius_px
     flags = {"stop": False}
 
@@ -206,7 +246,7 @@ def run(port: int, host: str, cfg: MonitorConfig, csv_path: Path | None) -> None
             state.update(msg, now)
             if csv_log:
                 csv_log.write(msg, now)
-        dot = state.current(now)
+        dot = shown_dot(state, ease, now)
         for w in windows:
             w.show_dot(dot)
 
@@ -239,13 +279,25 @@ def main() -> None:
     parser.add_argument(
         "--csv", action="store_true", help="also save every message to data/gaze/<time>.csv"
     )
+    parser.add_argument(
+        "--smooth",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="smooth the dot or not (display only); default: monitor.smoothing.enabled",
+    )
     args = parser.parse_args()
     cfg = load_config()
     udp = cfg.udp
     path = GAZE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}.csv" if args.csv else None
     try:
-        run(udp.monitor_port, udp.host, cfg.monitor, path)
-    except RuntimeError as exc:
+        run(
+            udp.monitor_port,
+            udp.host,
+            cfg.monitor,
+            path,
+            cfg.monitor.smoothing.enabled if args.smooth is None else args.smooth,
+        )
+    except (RuntimeError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
     except OSError as exc:
         raise SystemExit(f"cannot listen on udp://{udp.host}:{udp.monitor_port}: {exc}") from None
